@@ -1,0 +1,22 @@
+{
+  "name": "zathura-juegos-privado",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-17",
+  "account_id": "5295422371b0b567dc7abe038074aded",
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [
+    { "pattern": "zathura.space/juegos/privado", "zone_name": "zathura.space" },
+    { "pattern": "zathura.space/juegos/privado/*", "zone_name": "zathura.space" }
+  ],
+  "assets": {
+    "directory": "./assets",
+    "binding": "ASSETS",
+    "run_worker_first": true,
+    "html_handling": "none"
+  },
+  "vars": {
+    "ACCESS_ISSUER": "https://dry-block-3eaa.cloudflareaccess.com",
+    "ACCESS_AUD": "4e71bdd3c3afc8daca4355ac0e63c36c17807685ca1cf081e2f06802098f7628"
+  }
+}

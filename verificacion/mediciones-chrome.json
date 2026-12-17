@@ -1,0 +1,46 @@
+{
+  "v58-base": {
+    "sala": {
+      "stats": {
+        "frame": 48,
+        "calls": 852,
+        "triangles": 235539,
+        "points": 183,
+        "lines": 0
+      },
+      "median": 22.799999982118607
+    },
+    "rack": {
+      "stats": {
+        "frame": 58,
+        "calls": 678,
+        "triangles": 177380,
+        "points": 183,
+        "lines": 0
+      },
+      "median": 4.9000000059604645
+    }
+  },
+  "v58-remix": {
+    "sala": {
+      "stats": {
+        "frame": 46,
+        "calls": 426,
+        "triangles": 196207,
+        "points": 183,
+        "lines": 0
+      },
+      "median": 4.300000011920929
+    },
+    "rack": {
+      "stats": {
+        "frame": 56,
+        "calls": 254,
+        "triangles": 144198,
+        "points": 183,
+        "lines": 0
+      },
+      "median": 3.5
+    }
+  }
+}

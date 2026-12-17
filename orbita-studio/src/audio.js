@@ -1,0 +1,172 @@
+import {UNITS,BANKS} from './units.js';
+import {PORT_UNITS,DEFAULT_PAIRS,routePorts,pair,validPort} from './routing.js';
+import {encodeWav} from './wav.js';
+const db=v=>10**(v/20), clamp=(a,x,b)=>Math.max(a,Math.min(x,b));
+export class Engine{
+ constructor(){this.state={};this.power={};this.modulePower={};this.cables=new Map();this.modes=PORT_UNITS.map(()=> 'thru');this.modes[0]='normal';this.speakers=[true,true];this.racksOn=true;this.reset(false);for(let i=1;i<=DEFAULT_PAIRS;i++)this.connectPair(i,i===DEFAULT_PAIRS?1:i+1)}
+ reset(repatch=true){this.racksOn=true;for(const rack of BANKS){for(const module of rack.modules)this.modulePower[module.id]=true;this.patchBank(rack.id)}for(const u of UNITS){this.state[u.id]=Object.fromEntries(u.params.map(p=>[p.id,p.def]));this.power[u.id]=u.id==='interface';if('power' in this.state[u.id])this.state[u.id].power=+this.power[u.id]}if(this.ctx)UNITS.forEach(u=>this.apply(u.id));if(repatch)this.patch()}
+ route(){return routePorts(this.cables,this.modes)}
+ connect(out,input){if(!validPort(out)||!validPort(input))throw Error('Puerto inválido');for(const [a,b] of this.cables)if(b===input)this.cables.delete(a);this.cables.set(out,input)}
+ connectPair(a,b){for(let ch=0;ch<2;ch++)this.connect(pair(a,ch),pair(b,ch))}
+ init(context=null,offline=false){if(this.ctx)return;const c=this.ctx=context||new AudioContext({latencyHint:'interactive'});this.offline=offline;
+ const G=()=>c.createGain(),F=(type,f,q=.7)=>{const n=c.createBiquadFilter();n.type=type;n.frequency.value=f;n.Q.value=q;return n},D=()=>c.createDynamicsCompressor(),S=()=>{const n=c.createWaveShaper();n.oversample='2x';return n},chain=(...n)=>{for(let i=1;i<n.length;i++)n[i-1].connect(n[i]);};
+ this.fx={};for(const u of UNITS.slice(1)){let n;
+ if(u.id==='fusion')n={g:G(),hp:F('highpass',30,1),sh:S(),low:F('lowshelf',90),air:F('highshelf',10000),hf:F('highshelf',8000),og:G()};
+ else if(u.id==='pultec')n={lb:F('lowshelf',60),la:F('lowshelf',120),hb:F('peaking',8000),ha:F('highshelf',10000)};
+ else if(u.modules){n={};
+  for(const p of u.params){
+   if(p.bankControl===0)n[p.id]=F('peaking',1000);
+   if(p.bankControl===2)n[p.id]=G();
+   if(p.bankControl===3)n[p.id]=D();
+   if(p.bankControl===4)n[p.id]=S();
+  }}
+ else if(u.id==='zener')n={g:G(),comp:D(),og:G()};
+ else if(u.id==='opto'||u.id==='fet')n={g:G(),comp:D(),og:G()};
+ else if(u.id==='limiter')n={comp:D()};
+ else n={g:G()};
+ const i=G(),o=G();if(!u.modules)chain(i,...Object.values(n),o);
+ if(u.id==='zener'){
+  i.disconnect();n.og.disconnect();const linked=G(),dual=G(),split=c.createChannelSplitter(2),merge=c.createChannelMerger(2);
+  chain(i,n.g);chain(n.og,linked,o);n.g.disconnect();n.hp=F('highpass',20);n.lp=F('lowpass',20);chain(n.g,n.hp,n.comp);chain(n.g,n.lp,n.og);chain(i,split);chain(merge,dual,o);
+  n.dual=[0,1].map(ch=>{const g=G(),comp=D(),og=G(),hp=F('highpass',20),lp=F('lowpass',20);split.connect(g,ch);chain(g,hp,comp,og);chain(g,lp,og);og.connect(merge,0,ch);return{g,comp,og,hp,lp}});
+  n.linked=linked;n.unlinked=dual;
+ }
+ if(u.id==='opto'){
+  n.g.disconnect();const hp=F('highpass',20),lp=F('lowpass',20);chain(n.g,hp,n.comp);chain(n.g,lp,n.og);n.hp=hp;n.lp=lp;
+ }
+ if(u.id==='fusion'){
+ const filtered=G(),full=G();n.g.disconnect();chain(n.g,n.hp,filtered,n.sh);chain(n.g,full,n.sh);n.hpWet=filtered;n.hpDry=full;
+ const split=c.createChannelSplitter(2),merge=c.createChannelMerger(2),directL=G(),directR=G(),crossL=G(),crossR=G();n.og.disconnect();n.og.connect(split);split.connect(directL,0);split.connect(crossR,0);split.connect(directR,1);split.connect(crossL,1);directL.connect(merge,0,0);directR.connect(merge,0,1);crossL.connect(merge,0,0);crossR.connect(merge,0,1);merge.connect(o);n.widthMatrix={directL,directR,crossL,crossR}}
+ this.fx[u.id]={i,o,n};
+ if(u.modules){
+  this.fx[u.id].modules=u.modules.map(module=>({
+   id:module.id,nodes:u.params.slice(module.first,module.first+module.count).map(param=>n[param.id]).filter(Boolean)
+  }));
+  this.patchBank(u.id);
+ }
+ }
+ this.src=G();this.src.channelCount=2;this.src.channelCountMode='explicit';this.src.channelInterpretation='speakers';this.pre=G();this.bus=G();this.pan=c.createStereoPanner();this.master=G();chain(this.src,this.pre);chain(this.bus,this.pan,this.master);
+ this.tap={};this.inputTap={};this.stereoTap={};this.stereoTapNodes={};if(!offline){const stereoTap=(node,id)=>{const split=c.createChannelSplitter(2);node.connect(split);this.stereoTapNodes[id]=split;return [0,1].map(ch=>{const a=c.createAnalyser();a.fftSize=512;split.connect(a,ch);return a})};for(const id in this.fx){const a=this.tap[id]=c.createAnalyser();a.fftSize=512;this.fx[id].o.connect(a);const b=this.inputTap[id]=c.createAnalyser();b.fftSize=512;this.fx[id].i.connect(b);if(['fusion','api','ssl500'].includes(id))this.stereoTap[id]=stereoTap(this.fx[id].o,id)}this.stereoTap.interface=stereoTap(this.pre,'interface')}
+ if(offline){this.bus.connect(c.destination)}else{
+  this.dry=G();this.wet=G();this.wet.gain.value=0;this.wet.connect(c.destination);
+  const sp=c.createChannelSplitter(2),monitorMix=c.createChannelMerger(2);
+  this.master.connect(sp);
+  chain(monitorMix,this.dry,c.destination);
+  this.speakerGates=[-1.2,1.2].map((x,ch)=>{
+    const gate=G();
+    gate.gain.value=Number(this.speakers[ch]);
+    const p=new PannerNode(c,{panningModel:'HRTF',distanceModel:'inverse',
+      refDistance:2.25,rolloffFactor:1.1,positionX:x,positionY:1.65,positionZ:-.39});
+    sp.connect(gate,ch);
+    gate.connect(monitorMix,0,ch);
+    gate.connect(p);p.connect(this.wet);
+    return gate;
+  });
+  this.coneTaps=this.speakerGates.map(gate=>{
+    const bass=F('lowpass',250),mid=F('highpass',250),midTop=F('lowpass',2500);
+    gate.connect(bass);chain(gate,mid,midTop);
+    return [bass,midTop].map(band=>{
+      const analysis=c.createAnalyser();
+      analysis.fftSize=1024;
+      band.connect(analysis);
+      return {analysis,wave:new Float32Array(analysis.fftSize)};
+    });
+  });
+  const split=c.createChannelSplitter(2);this.bus.connect(split);this.an=[0,1].map(ch=>{const a=c.createAnalyser();a.fftSize=1024;a.smoothingTimeConstant=.4;split.connect(a,ch);return a});
+ }
+ this.patch();UNITS.forEach(u=>this.apply(u.id))}
+ patch(){if(!this.ctx)return;this.pre.disconnect();if(this.stereoTapNodes?.interface)this.pre.connect(this.stereoTapNodes.interface);Object.entries(this.fx).forEach(([id,f])=>{f.o.disconnect();if(this.tap[id])f.o.connect(this.tap[id]);if(this.stereoTapNodes?.[id])f.o.connect(this.stereoTapNodes[id])});const r=this.route();if(!r.ok||!this.racksOn)return;let n=this.pre;for(const id of r.path){const f=this.fx[id];if(f&&this.power[id]&&!(id==='opto'&&!this.state.opto.power)&&!(id==='pultec'&&(!this.state.pultec.power||!this.state.pultec.in))){n.connect(f.i);n=f.o}}n.connect(this.bus)}
+ set(u,p,v){if(!Number.isFinite(v))return;if(p==='power'){this.setPower(u,!!v);return}this.state[u][p]=v;this.apply(u);if((u==='opto'||u==='pultec')&&['power','in'].includes(p))this.patch()}
+ setPower(u,on){if(!this.state[u])return;this.power[u]=!!on;if('power' in this.state[u])this.state[u].power=+!!on;this.patch();this.apply(u)}
+ isPowered(id){return this.racksOn&&!!this.power[id]}
+ setMainPower(on){
+  this.racksOn=!!on;
+  this.apply('interface');
+  this.patch();
+ }
+ setSpeakerPower(ch,on){
+  if(ch!==0&&ch!==1)return;
+  this.speakers[ch]=!!on;
+  if(this.speakerGates)this.speakerGates[ch].gain.setTargetAtTime(Number(on),this.ctx.currentTime,.012);
+ }
+ patchBank(id){
+  const rack=this.fx?.[id];
+  if(!rack?.modules)return;
+  let source=rack.i;
+  source.disconnect();
+  // Keep the rack's input meters and omit every DSP node in a bypassed module.
+  if(this.inputTap?.[id])source.connect(this.inputTap[id]);
+  for(const module of rack.modules){
+   for(const node of module.nodes){
+    node.disconnect();
+    if(!this.modulePower[module.id])continue;
+    source.connect(node);
+    source=node;
+   }
+  }
+  source.connect(rack.o);
+ }
+ setModulePower(id,on){
+  const rack=BANKS.find(unit=>unit.modules.some(module=>module.id===id));
+  if(!rack)return false;
+  this.modulePower[id]=!!on;
+  this.patchBank(rack.id);
+  return true;
+ }
+ setRackPower(on){for(const u of UNITS)if(u.id!=='interface'){this.power[u.id]=!!on;if('power' in this.state[u.id])this.state[u.id].power=+!!on;this.apply(u.id)}this.patch()}
+ curve(a){a=clamp(0,a,1);const c=new Float32Array(1024),d=1+a*4;for(let i=0;i<1024;i++){const x=i/511.5-1;c[i]=a?Math.tanh(x*d)/Math.tanh(d):x}return c}
+ apply(id){if(!this.ctx)return;const s=this.state[id],t=this.ctx.currentTime,P=(a,v)=>{if(a&&Number.isFinite(v)){a.cancelScheduledValues(t);if(this.offline)a.setValueAtTime(v,0);else a.setTargetAtTime(v,t,.025)}},sat=(n,v)=>{if(!n)return;const value=Math.round(clamp(0,v,1)*64)/64;if(n._amount!==value){n._amount=value;n.curve=value?this.curve(value):null}};
+ if(id==='interface'){P(this.pre.gain,db(s.preamp));P(this.pan.pan,s.hp1);P(this.master.gain,this.isPowered('interface')?s.monitor*(1-s.dim*.85):0);return}
+ const n=this.fx[id]?.n;if(!n)return;const comp=(c,th,ra,at,re)=>{P(c.threshold,th);P(c.ratio,ra);P(c.attack,at/1000);P(c.release,Math.min(1,re/1000));P(c.knee,3)};
+ if(id==='fusion'){P(n.g.gain,db(s.input));P(n.hp.frequency,s.hpf||30);P(n.hpWet.gain,Number(s.hpf>0));P(n.hpDry.gain,Number(!s.hpf));sat(n.sh,s.drive*.6+s.density*.4);P(n.low.frequency,s.lowFreq);P(n.low.gain,s.lowGain);P(n.air.frequency,s.airFreq);P(n.air.gain,s.airGain);P(n.hf.frequency,s.xover);P(n.hf.gain,s.threshold/4);P(n.og.gain,db(s.output));const w=clamp(0,s.width+s.space*.3,2);P(n.widthMatrix.directL.gain,(1+w)/2);P(n.widthMatrix.directR.gain,(1+w)/2);P(n.widthMatrix.crossL.gain,(1-w)/2);P(n.widthMatrix.crossR.gain,(1-w)/2)}
+ else if(id==='pultec'){const on=s.in&&s.power;P(n.lb.frequency,s.cps);P(n.lb.gain,on?s.lowBoost*1.3:0);P(n.la.frequency,s.cps*2.5);P(n.la.gain,on?-s.lowAtten*1.5:0);P(n.hb.frequency,s.kcs);P(n.hb.Q,3-s.bw*.25);P(n.hb.gain,on?s.highBoost*1.6:0);P(n.ha.frequency,s.attenFreq);P(n.ha.gain,on?-s.highAtten*1.6:0)}
+ else if(id==='fet'){P(n.g.gain,db(s.input));comp(n.comp,-4,s.ratio,s.attack,s.release);P(n.og.gain,db(s.output))}
+ else if(id==='opto'){comp(n.comp,s.power?s.threshold:0,s.power?s.ratio:1,s.fixed?s.attack:1,s.fixed?s.release:50);P(n.hp.frequency,s.sidechain);P(n.lp.frequency,s.sidechain);P(n.og.gain,db(s.power?s.gain:0))}
+ else if(id==='zener'){const avg=(a,b)=>(a+b)/2;P(n.linked.gain,s.link?1:0);P(n.unlinked.gain,s.link?0:1);P(n.g.gain,db(avg(s.inL,s.inR)));comp(n.comp,-4,avg(s.modeL,s.modeR),avg(s.attL,s.attR),avg(s.relL,s.relR));P(n.og.gain,db(avg(s.outL,s.outR)));P(n.hp.frequency,avg(s.sideL,s.sideR));P(n.lp.frequency,avg(s.sideL,s.sideR));for(let ch=0;ch<2;ch++){const d=n.dual[ch],k=ch?'R':'L';P(d.g.gain,db(s['in'+k]));P(d.og.gain,db(s['out'+k]));P(d.hp.frequency,s['side'+k]);P(d.lp.frequency,s['side'+k]);comp(d.comp,-4,s['mode'+k],s['att'+k],s['rel'+k])}}
+ else if(['api','ssl500'].includes(id)){const controls=UNITS.find(u=>u.id===id).params;
+  for(const [index,p] of controls.entries()){
+   const value=s[p.id],node=n[p.id];
+   if(p.bankControl===0)P(node.gain,value);
+   if(p.bankControl===1)P(n[controls[index-1].id].frequency,value);
+   if(p.bankControl===2)P(node.gain,db(value));
+   if(p.bankControl===3)comp(node,-18,value,10,180);
+   if(p.bankControl===4)sat(node,value);
+  }}
+ else if(id==='limiter')comp(n.comp,s.threshold,20,.1,s.release);
+ else P(n.g.gain,db(s.gain))}
+ buffer(){const c=this.ctx,sr=c.sampleRate,b=c.createBuffer(2,sr*4,sr);for(let ch=0;ch<2;ch++){const a=b.getChannelData(ch);for(let i=0;i<a.length;i++){const t=i/sr,beat=t*2%1;a[i]=.22*Math.sin(2*Math.PI*55*t)*Math.exp(-beat*7)+.1*Math.sin(2*Math.PI*(ch?330:220)*t)+.07*Math.sin(2*Math.PI*880*t)}}return b}
+ async load(file){this.init();const raw=await file.arrayBuffer();const result=await this.ctx.decodeAudioData(raw);if(this.node){this.node.stop();this.node=null}this.track=result;this.trackName=file.name;this.offset=0;return result}
+ toggle(){this.init();this.ctx.resume();if(this.node){this.offset=(this.ctx.currentTime-this.started+this.offset)%this.track.duration;this.node.stop();this.node=null;return false}const n=this.ctx.createBufferSource();n.buffer=this.track||(this.track=this.buffer());n.loop=true;n.connect(this.src);this.offset=this.offset||0;this.started=this.ctx.currentTime;n.start(0,this.offset);this.node=n;return true}
+ listen(pos,dir,up,amount){
+  if(!this.ctx||this.offline)return;
+  const c=this.ctx,l=c.listener,t=c.currentTime;
+  const pose=[pos.x,pos.y,pos.z,dir.x,dir.y,dir.z,up.x,up.y,up.z,amount];
+  if(this.listenerPose?.every((value,i)=>value===pose[i]))return;
+  this.listenerPose=pose;
+  const track=(param,value)=>param.setTargetAtTime(value,t,.032);
+  const axes=[l.positionX,l.positionY,l.positionZ,l.forwardX,l.forwardY,l.forwardZ,l.upX,l.upY,l.upZ];
+  if(l.positionX){
+   axes.forEach((param,i)=>track(param,pose[i]));
+  }else{
+   l.setPosition(pos.x,pos.y,pos.z);
+   l.setOrientation(dir.x,dir.y,dir.z,up.x,up.y,up.z);
+  }
+  track(this.dry.gain,1-amount);
+  track(this.wet.gain,amount);
+ }
+ peak(a){if(!a)return 0;const d=a._sample||(a._sample=new Float32Array(a.fftSize));a.getFloatTimeDomainData(d);let m=0;for(const v of d)m=Math.max(m,Math.abs(v));return m}
+ coneDrive(ch,band){
+  if(!this.node||!this.isPowered('interface')||!this.speakers[ch])return 0;
+  const tap=this.coneTaps?.[ch]?.[band];
+  if(!tap)return 0;
+  const {analysis,wave}=tap;
+  analysis.getFloatTimeDomainData(wave);
+  // Use signed PCM and recent energy from the same crossover band.
+  let energy=0;
+  for(let i=0;i<wave.length;i+=4)energy+=wave[i]*wave[i];
+  const rms=Math.sqrt(energy/(wave.length/4));
+  const recent=(wave.at(-1)+wave.at(-3)+wave.at(-5)+wave.at(-7))*.25;
+  return clamp(-1,recent/(.075+rms),1)*Math.min(1,rms*9);
+ }
+ async exportWav({bits=24,sampleRate=48000}={}){if(!this.track)throw Error('Cargá un archivo de audio');if(!this.route().ok)throw Error('Revisá el ruteo');if(![44100,48000,88200,96000,176400,192000].includes(+sampleRate))throw Error('Sample rate no válido');const sr=+sampleRate,ctx=new OfflineAudioContext(2,Math.ceil(this.track.duration*sr),sr),e=new Engine();e.state=structuredClone(this.state);e.power={...this.power};e.modulePower={...this.modulePower};e.racksOn=this.racksOn;e.cables=new Map(this.cables);e.modes=[...this.modes];e.init(ctx,true);const n=ctx.createBufferSource();n.buffer=this.track;n.connect(e.src);n.start();return encodeWav(await ctx.startRendering(),bits)}
+}
