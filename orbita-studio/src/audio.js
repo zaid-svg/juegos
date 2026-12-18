@@ -76,9 +76,15 @@ export class Engine{
   this.focusGain.gain.value=0;this.physical.gain.value=0;
   const focus=c.createConvolver();focus.normalize=false;focus.buffer=focusImpulse(c);
   this.focusFilter=focus;
-  chain(this.headphone,this.roomGain,c.destination);
-  chain(focus,this.focusGain,c.destination);
-  chain(this.master,this.physical,c.destination);
+  const listenOut=G(),listenSplit=c.createChannelSplitter(2);
+  chain(this.headphone,this.roomGain,listenOut);
+  chain(focus,this.focusGain,listenOut);
+  chain(this.master,this.physical,listenOut);
+  chain(listenOut,c.destination);
+  listenOut.connect(listenSplit);
+  this.listenMeter=[0,1].map(ch=>{
+   const tap=c.createAnalyser();tap.fftSize=512;listenSplit.connect(tap,ch);return tap;
+  });
   this.wet.connect(this.headphone);
   const sp=c.createChannelSplitter(2),monitorMix=c.createChannelMerger(2);
   this.master.connect(sp);

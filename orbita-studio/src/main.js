@@ -4,7 +4,7 @@ import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {UNITS,BANKS} from './units.js';
 import {Engine} from './audio.js';
 import {DEFAULT_PAIRS,SHORT,portLabel,pair} from './routing.js';
-import {LED_SPECS,ledCount,vuDeflection} from './meters.js';
+import {LED_SPECS,dbfs,ledCount,vuDeflection} from './meters.js';
 import {buildRoom} from './room.js';
 const $=id=>document.getElementById(id),engine=new Engine(),status=s=>{$('info').textContent=s};
 const R=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});R.toneMapping=T.ACESFilmicToneMapping;R.toneMappingExposure=.83;R.shadowMap.enabled=true;R.shadowMap.type=2;R.shadowMap.autoUpdate=false;document.body.prepend(R.domElement);
@@ -124,7 +124,10 @@ function meterDraw(){const signal=engine.node&&engine.route().ok;for(const m of 
 // Reuse photograph's real UVs, so meters stay fixed on the recessed front panel.
 function initLeds(id,o){const spec=LED_SPECS[id],lampSpec=o.userData.hardware?.lamps,map=o.material.map;if((!spec&&!lampSpec?.length)||!map?.image)return;const im=map.image,{c,g,tex}=textureCanvas(im.width,im.height);g.drawImage(im,0,0,c.width,c.height);transferUV(tex,map);const sx=c.width/(spec?.size[0]||im.width),sy=c.height/(spec?.size[1]||im.height);o.material=o.material.clone();o.material.map=tex;
  const banks=(spec?.banks||[]).map(b=>({...b,last:-1}));
- const lamps=(lampSpec||[]).map(([u,v,rx,ry,module])=>{const x=Math.max(0,Math.floor((u-rx)*c.width)),y=Math.max(0,Math.floor((v-ry)*c.height)),w=Math.min(c.width-x,Math.ceil(2*rx*c.width)),h=Math.min(c.height-y,Math.ceil(2*ry*c.height));const original=g.getImageData(x,y,w,h);const off=g.getImageData(x,y,w,h);for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){const i=(yy*w+xx)*4,d=Math.hypot((xx-w/2)/(w/2),(yy-h/2)/(h/2)),a=Math.max(0,Math.min(1,(1-d)*3));const k=1-.78*a;for(let c=0;c<3;c++)off.data[i+c]*=k}return{x,y,original,off,module,lastPower:null}});
+ const lamps=(lampSpec||[]).map(([u,v,rx,ry,module])=>{const x=Math.max(0,Math.floor((u-rx)*c.width)),y=Math.max(0,Math.floor((v-ry)*c.height)),w=Math.min(c.width-x,Math.ceil(2*rx*c.width)),h=Math.min(c.height-y,Math.ceil(2*ry*c.height));const original=g.getImageData(x,y,w,h);const off=g.getImageData(x,y,w,h);for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){const i=(yy*w+xx)*4,d=Math.hypot((xx-w/2)/(w/2),(yy-h/2)/(h/2)),a=Math.max(0,Math.min(1,(1-d)*3));const rackRail=(id==='api'||id==='ssl500')&&!module;
+ const contrast=Math.max(off.data[i],off.data[i+1],off.data[i+2])-Math.min(off.data[i],off.data[i+1],off.data[i+2]);
+ const lens=rackRail?Math.min(1,Math.max(0,(contrast-19)/24)):1;
+ const k=1-.78*a*lens;for(let c=0;c<3;c++)off.data[i+c]*=k}return{x,y,original,off,module,lastPower:null}});
  ledFaces.push({id,c,g,tex,banks,lamps,sx,sy});}
 function updateLeds(){const now=performance.now(),route=engine.route();for(const f of ledFaces){const on=!!engine.node&&route.ok&&engine.isPowered('interface')&&engine.isPowered(f.id)&&(f.id==='interface'||route.path.includes(f.id));let changed=false;const {g,sx,sy}=f;const powered=!!engine.isPowered(f.id);for(const lamp of f.lamps){
   const lit=powered&&(!lamp.module||engine.modulePower[f.id+':'+lamp.module]);
@@ -367,6 +370,7 @@ function set(uid,pid,v){
  }
  if(faceButtons.some(button=>button.u===u&&button.param===pid)){updateFaceButtons();requestFrame()}
  if(pid==='power')updateSwitches();
+ if(uid==='interface'&&['listen','monitor','hp1','hp2'].includes(pid)&&monitorPanel.matches(':popover-open'))paintMonitorSettings();
  emit('param',{unit:uid,param:pid,value:v});
 }
 function updateSwitches(){
@@ -694,7 +698,7 @@ async function exportOpen(){if(!ready)return;screenMode='export';screenDirty=tru
 $('exportclose').onclick=()=>{$('exportdialog').close();screenMode='off';screenDirty=true;home()};$('renderwav').onclick=async()=>{if(exportBusy)return;exportBusy=true;screenDirty=true;$('renderwav').disabled=true;$('exportstatus').textContent='Procesando pista…';try{const blob=await engine.exportWav({bits:+$('bits').value,sampleRate:+$('sr').value});const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=(engine.trackName||'orbita').replace(/\.[^.]+$/,'')+'-master.wav';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),30000);$('exportstatus').textContent='WAV exportado'}catch(e){$('exportstatus').textContent=e.message}finally{exportBusy=false;screenDirty=true;$('renderwav').disabled=false}};
 const listeners={};function emit(n,d){for(const f of listeners[n]||[])f(d)}
 window.orbita={setLaptop,setRGB,sitSofa,sofaView,units:UNITS,engine,set,power,modulePower,connect,disconnect,patchPort,reset,enterGame,exitGame,exportWav:o=>engine.exportWav(o),on:(n,f)=>(listeners[n]||=[]).push(f),getState:()=>({params:structuredClone(engine.state),power:Object.fromEntries(UNITS.map(u=>[u.id,engine.isPowered(u.id)])),racksOn:engine.racksOn,modules:{...engine.modulePower},speakers:[...engine.speakers],cables:[...engine.cables],route:engine.route(),playing:!!engine.node,laptopVisible,rgbAnimated,view:mode}),setScreen:f=>{customScreen=f;screenMode='game';screenDirty=true},check:targets=>{const r=targets.map(t=>({...t,ok:engine.isPowered(t.unit)&&Math.abs(engine.state[t.unit][t.param]-t.value)<=t.tolerance}));return{results:r,score:Math.round(100*r.filter(x=>x.ok).length/Math.max(1,r.length)),signal:engine.route().ok}}};
-$('menu').onclick=()=>{const b=document.querySelector('.bar');b.hidden=!b.hidden;$('menu').setAttribute('aria-expanded',String(!b.hidden))};$('laptop').onclick=()=>setLaptop(!laptopVisible);$('rgb').onclick=()=>setRGB(!rgbAnimated);$('sofa').onclick=sitSofa;$('sofaview').onclick=sofaView;$('play').onclick=()=>{$('play').textContent=engine.toggle()?'⏸ Pausar':'▶ Reproducir';requestFrame()};$('file').onchange=async e=>{if(!e.target.files[0])return;status('Decodificando pista…');try{const b=await engine.load(e.target.files[0]);$('play').textContent='▶ Reproducir';status(e.target.files[0].name+' · '+Math.round(b.duration)+' s · '+b.sampleRate+' Hz')}catch(e){status('No se pudo cargar: '+e.message)}};$('patch').onclick=openPatch;
+$('menu').onclick=()=>{const b=document.querySelector('.bar');b.hidden=!b.hidden;if(b.hidden){closeDock();if(monitorPanel.matches(':popover-open'))monitorPanel.hidePopover();}$('menu').setAttribute('aria-expanded',String(!b.hidden))};$('laptop').onclick=()=>setLaptop(!laptopVisible);$('rgb').onclick=()=>setRGB(!rgbAnimated);$('sofa').onclick=sitSofa;$('sofaview').onclick=sofaView;$('play').onclick=()=>{$('play').textContent=engine.toggle()?'⏸ Pausar':'▶ Reproducción';requestFrame()};$('file').onchange=async e=>{if(!e.target.files[0])return;status('Decodificando pista…');try{const b=await engine.load(e.target.files[0]);$('play').textContent='▶ Reproducción';status(e.target.files[0].name+' · '+Math.round(b.duration)+' s · '+b.sampleRate+' Hz')}catch(e){status('No se pudo cargar: '+e.message)}};$('patch').onclick=openPatch;
 $('home').onclick=home;
 $('back').onclick=leaveCloseup;
 $('rack-left').onclick=()=>{if(ready){activeRack='L';view('L');status('Rack izquierdo · interruptores en los frontales')}};
@@ -708,7 +712,7 @@ $('quality').onchange=e=>{
  resolutionScale=1;busyFrames=0;
  setRenderResolution();
 };$('roomlight').oninput=e=>setRoom(+e.target.value/100);$('export').onclick=exportOpen;$('roomclose').onclick=()=>$('rooms').close();$('doorview').onclick=async()=>{if(!ready)return;mode='door';$('back').hidden=false;const ok=await fly(new T.Vector3(1.05,1.45,1.75),new T.Vector3(2.88,1.22,1.75),52,750);if(ok!==false){$('rooms').showModal();emit('roomselect',{from:'studio01'})}};$('exportdialog').addEventListener('cancel',()=>{screenMode='off';screenDirty=true;home()});
-addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]')){if($('game').classList.contains('on'))exitGame();else leaveCloseup()}});
+addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('dialog[open], #dspdialog:popover-open, .dock-menu[open]')){if($('game').classList.contains('on'))exitGame();else leaveCloseup()}});
 let meterTime=0,audioTime=0,lastRender=-Infinity,lastMotion=-Infinity;const dir=new T.Vector3(),earUp=new T.Vector3(),headHome=new T.Vector3(0,-.20,-1.95).normalize();
 function updateListening(){
  C.getWorldDirection(dir);
@@ -718,40 +722,134 @@ function updateListening(){
  const displaced=T.MathUtils.smoothstep(C.position.distanceTo(HOME),.04,.90);
  engine.listen(C.position,dir,earUp,1-(1-turning)*(1-displaced));
 }
-$('audio-settings').onclick=()=>{
- $('dspstatus').textContent=engine.returnProcessor?'Retorno PX3000 activo en AudioWorklet / WASM.':
-  engine.returnError||'El retorno de audio se inicializa al reproducir.';
- $('dspdialog').showModal();
+const monitorPanel=$('dspdialog');
+let headphoneMode=engine.monitoring==='focus'?'focus':'room',headphoneOutput=1;
+const dockMenus=[...document.querySelectorAll('.dock-menu')];
+function closeDock(except){
+ for(const item of dockMenus)if(item!==except)item.open=false;
+}
+for(const item of dockMenus){
+ item.addEventListener('toggle',()=>{
+  if(item.open){
+   closeDock(item);
+   if(monitorPanel.matches(':popover-open'))monitorPanel.hidePopover();
+  }
+ });
+ item.addEventListener('click',event=>{
+  if(event.target.closest('#rack-left,#rack-right,#patch,#home,#wiring,#doorview,#sofaview,#sofa,#reset,#start,.file')){
+   // Let the native file input open before closing its popover.
+   setTimeout(()=>item.open=false,0);
+  }
+ });
+}
+document.addEventListener('pointerdown',event=>{
+ if(!event.target.closest('.dock-menu'))closeDock();
+});
+document.addEventListener('keydown',event=>{
+ if(event.key==='Escape'&&dockMenus.some(item=>item.open)){
+  closeDock();
+  event.stopImmediatePropagation();
+ }
+});
+function setText(id,value){
+ const node=$(id);
+ if(node.textContent!==value)node.textContent=value;
+}
+function monitorVolumeParam(){
+ if(engine.monitoring==='physical')return 'monitor';
+ const port=engine.state.interface.listen;
+ return port===2?'hp2':port===1?'hp1':'monitor';
+}
+function paintMonitorSettings(){
+ const physical=engine.monitoring==='physical';
+ $('monitor-speakers').setAttribute('aria-pressed',String(physical));
+ $('monitor-headphones').setAttribute('aria-pressed',String(!physical));
+ $('monitor-headphone-options').hidden=physical;
+ $('dsp-profile').value=engine.profile;
+ $('dsp-reference').value=engine.referenceDb;
+ $('dsp-monitor').value=headphoneMode;
+ const amp=engine.state.interface[monitorVolumeParam()];
+ const db=amp?20*Math.log10(amp):-Infinity;
+ $('monitor-volume').value=Math.max(-60,db);
+ setText('monitor-volume-value',Number.isFinite(db)?db.toFixed(1)+' dB':'−∞ dB');
+}
+function paintAudioStatus(){
+ const active=!!engine.returnProcessor;
+ setText('audio-rate',engine.ctx?(engine.ctx.sampleRate/1000).toLocaleString('es')+' kHz':'— kHz');
+ setText('audio-live',active?(engine.profile==='eco'?'DSP ECO':'DSP LIVE'):'DSP en espera');
+ $('dsp-light').classList.toggle('active',active);
+ setText('audio-ref','−'+Math.abs(engine.referenceDb)+' dBFS REF');
+}
+function paintMonitorMeters(){
+ for(let ch=0;ch<2;ch++){
+  const peak=engine.node?engine.peak(engine.listenMeter?.[ch]):0;
+  const db=dbfs(peak);
+  const bar=$('monitor-bar-'+ch);
+  const level=Math.max(0,Math.min(1,(db+60)/60)).toFixed(3);
+  if(bar.style.getPropertyValue('--level')!==level)bar.style.setProperty('--level',level);
+  setText('monitor-db-'+ch,peak>1e-6?db.toFixed(1)+' dBFS':'−∞ dBFS');
+ }
+}
+monitorPanel.addEventListener('beforetoggle',event=>{
+ if(event.newState==='open'){
+  closeDock();
+  paintMonitorSettings();
+  paintMonitorMeters();
+ }
+});
+function syncMonitorMode(mode){
+ engine.setMonitoring(mode);
+ updateListening();
+ paintMonitorSettings();
+ requestFrame();
+}
+$('dsp-close').onclick=()=>monitorPanel.hidePopover();
+monitorPanel.addEventListener('toggle',()=>{
+ const open=monitorPanel.matches(':popover-open');
+ for(const id of ['monitor-toggle','audio-settings'])$(id).setAttribute('aria-expanded',String(open));
+});
+$('monitor-speakers').onclick=()=>{
+ const port=engine.state.interface.listen;
+ if(port)headphoneOutput=port;
+ set('interface','listen',0);
+ syncMonitorMode('physical');
 };
-$('dsp-close').onclick=()=>$('dspdialog').close();
+$('monitor-headphones').onclick=()=>{
+ set('interface','listen',engine.state.interface.listen||headphoneOutput);
+ syncMonitorMode(headphoneMode);
+};
+$('monitor-volume').oninput=event=>{
+ const value=Number(event.target.value);
+ set('interface',monitorVolumeParam(),value<=-60?0:10**(value/20));
+ paintMonitorSettings();
+};
 $('dsp-profile').onchange=event=>{
  engine.setProfile(event.target.value);
  setRenderResolution();
  if(engine.profile!=='eco')invalidateShadow();
- $('dspstatus').textContent=engine.profile==='mastering'?
-  'Exportación con protección de salida en doble precisión y estimación de picos a 8×.':
-  engine.profile==='eco'?'Resolución reducida, iluminación estática y menos actualizaciones durante la escucha.':
-   'Reproducción con las etapas de saturación existentes a 4×.';
+ paintAudioStatus();
 };
 $('dsp-monitor').onchange=event=>{
- engine.setMonitoring(event.target.value);
- updateListening();
- $('dspstatus').textContent=engine.monitoring==='physical'?'Salida directa de la Apollo hacia tus monitores.':
-  engine.monitoring==='focus'?'Focus virtual. Filtro aproximado de 90 Hz y subwoofer desactivado.':
-   'Escucha espacial por posición de la cámara.';
- requestFrame();
+ headphoneMode=event.target.value;
+ syncMonitorMode(headphoneMode);
 };
 $('dsp-reference').onchange=event=>{
  engine.setReference(Number(event.target.value));
- $('dspstatus').textContent='Referencia de los medidores VU y umbrales de compresión actualizada.';
+ paintAudioStatus();
  requestFrame();
 };
+let uiAudioTime=0;
 let lastTick=0,refresh=1000/60,audioProbe=0,audioActivityUntil=0;
 R.setAnimationLoop(t=>{
  const tick=t-lastTick;
  lastTick=t;
  if(tick>=6&&tick<refresh)refresh=tick;
  if(!ready||contextLost||document.hidden||$('game').classList.contains('on'))return;
+ if(t-uiAudioTime>85){
+  uiAudioTime=t;
+  paintAudioStatus();
+  if(monitorPanel.matches(':popover-open'))paintMonitorMeters();
+ }
  if(engine.node&&t-audioProbe>65){
   audioProbe=t;
   if(engine.peak(engine.an?.[0])>1e-6||engine.peak(engine.an?.[1])>1e-6)audioActivityUntil=t+550;

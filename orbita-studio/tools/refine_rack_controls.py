@@ -119,8 +119,30 @@ photo = Image.open(Path(__file__).resolve().parents[1] /
 front = photo.crop(crop)
 positions = [(160,159),(160,245),(237,246),(320,246),(400,159),(400,246),
              (509,245),(618,159),(618,245),(702,246),(785,246),(861,159),(861,246)]
+pixels=np.asarray(front,dtype=np.float32)
+yy,xx=np.indices(pixels.shape[:2])
+mask=np.zeros(xx.shape,dtype=bool)
+for idx,(x,y) in enumerate(positions):
+    # Include the photographed handle, its contact shadow and the offset
+    # grey halo. Protect the gold scales beneath the replacement mesh.
+    dx=xx-(x-1)
+    dy=yy-(y-18)
+    footprint=(dx/27)**2+(dy/32)**2<1
+    if idx in (2,3,4,5,6,9,10,11,12):
+        footprint|=((dx-8)/30)**2+((dy-17)/20)**2<1
+    mask|=footprint
+red,green,blue=pixels.transpose(2,0,1)
+print_ink=(red>123)&(green>86)&(red>blue+30)&(green>blue+15)
+mask&=~print_ink
+# Inpaint the photographed shadow without changing any GLB rotor.
+# The surrounding anodized panel provides both tone and grain.
+value=pixels.copy()
+value[mask]=np.median(pixels[~mask],axis=0)
+for _ in range(200):
+    neighbors=(np.roll(value,1,0)+np.roll(value,-1,0)+np.roll(value,1,1)+np.roll(value,-1,1))*.25
+    value[mask]=neighbors[mask]
+front=Image.fromarray(np.uint8(np.clip(value,0,255)))
 for idx, (x,y) in enumerate(positions):
-    seal_hole(front,x-1,y-18,34 if idx in (0,1,7,8) else 32,.10)
     _, node = nodes[f'{zener} control {idx:02} single relief']
     place(node, point_uv((x,y),crop))
     # TG12413_red/blue use metres in the ZIP. Keep their original depth
@@ -147,7 +169,9 @@ mesh['primitives'][0]['material'] = material_for(model,front,zener+' · frontal 
 # Use a staggered Maag row and paired SSL rows, leaving names at the
 # top and the original status indicator at the bottom.
 single=lambda count: [(0, (i+.22)/(count-.56)) for i in range(count)]
-maag=[(-.20,.04),(-.29,.20),(.17,.29),(-.25,.45),(.13,.58),(-.22,.73),(.15,.86)]
+# The EQ4 in the rack reference has seven staggered controls, including
+# its lower black pair. Keep each cap on its own horizontal level.
+maag=[(-.04,.02),(-.19,.155),(.15,.29),(-.18,.425),(.10,.56),(-.19,.695),(.06,.83)]
 dyn=[(dx,dy) for dy in (.30,.53,.76) for dx in (-.23,.19)]
 pre=[(-.23,.14),(.18,.29),(-.23,.48),(.17,.74)]
 eq=[(dx,.07+row*.20) for row in range(5) for dx in (-.23,.19)]
@@ -183,7 +207,9 @@ for family,strips in layouts.items():
             y=65+207*dy
             place(nodes_by_number[i],(x/1250,y/320),.88 if len(points)>=6 else .95)
             label=('GAIN','FREQ','LEVEL','RATIO','COLOR')[j%5]
-            if all(abs(off)<.06 for off,_ in points):
+            if points is maag:
+                draw.text((x+22,y),label,font=legend,anchor='lm',fill='#eae6da')
+            elif all(abs(off)<.06 for off,_ in points):
                 draw.text((x+24,y),label,font=legend,anchor='lm',fill='#eae6da')
             else:
                 draw.text((x,y+16),label,font=legend,anchor='mt',fill='#eae6da')
