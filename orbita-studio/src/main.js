@@ -57,7 +57,7 @@ function inspectUnit(id){
  activeRack=rackOf(id);
  $('back').hidden=false;
  const unit=UNITS.find(u=>u.id===id);
- status(unit.model+(unit.modules?' · Interruptores por módulo en el borde inferior':' · Arrastrá una perilla · Esc para alejarte'));
+ status(unit.model+(unit.modules?' · Clic en el indicador inferior para activar o puentear el módulo':' · Arrastrá una perilla · Esc para alejarte'));
  return fly(face.clone().addScaledVector(PANEL,distance),face,fov,460);
 }
 function showWiring(){
@@ -378,6 +378,7 @@ function updateSwitches(){
  for(const [id,b] of switches){
   const selected=b.module?engine.modulePower[id]:id==='mains'?engine.racksOn:typeof id==='number'?engine.speakers[id]:engine.power[id];
   const on=b.module?selected&&engine.isPowered(b.module.rack):id==='mains'||typeof id==='number'?selected:engine.isPowered(id);
+  if(!b.light)continue;
   b.light.emissiveIntensity=on?.88:0;
   b.light.color.setHex(on?b.onColor:0x242327);
   b.rocker.rotation.x=selected?-.14:.14;
@@ -495,16 +496,16 @@ function mountSwitches(){
   const face=faces[rack.id];
   if(!face)continue;
   for(const module of rack.modules){
-   const positions=rack.params.slice(module.first,module.first+module.count)
-    .map(param=>knobs.get(rack.id+':'+param.id)?.getWorldPosition(new T.Vector3()).x)
-    .filter(Number.isFinite);
-   if(!positions.length)continue;
-   const center=(Math.min(...positions)+Math.max(...positions))*.5;
-   const x=face.hardware?.moduleSwitches?.[Number(module.id.split(':')[1])-1]??
-    (center-face.box.min.x)/(face.box.max.x-face.box.min.x);
-   const at=facePoint(face,x,.964,.003);
-   mountSwitch(module.id,at,-.78,.014,0x8ba95c,
-    {...module,rack:rack.id,height:.009,hitWidth:.032,hitHeight:.017});
+   const slot=Number(module.id.split(':')[1]);
+   const indicator=face.hardware?.lamps?.find(lamp=>lamp[4]===slot);
+   if(!indicator)continue;
+   const [x,y]=indicator;
+   const hit=powerTarget(module.id,.018,.012);
+   hit.position.copy(facePoint(face,x,y,.004));
+   hit.rotation.x=-.78;
+   S.add(hit);
+   switches.set(module.id,{module:{...module,rack:rack.id}});
+
   }
  }
  mountSwitch('mains',new T.Vector3(1.546,1.332,-.091),-.78,.017,0xaf5234);

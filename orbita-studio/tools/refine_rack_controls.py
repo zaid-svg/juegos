@@ -21,8 +21,22 @@ photo = Image.open(Path(__file__).resolve().parents[1] /
                    'references/despieces/x8_x700.jpg').convert('RGB')
 front = photo.crop(crop)
 draw = ImageDraw.Draw(front)
-for x, y, radius in ((205, 216, 23), (526, 216, 23), (573, 199, 8), (600, 199, 8)):
-    draw.ellipse((x-12-radius, y-185-radius, x-12+radius, y-185+radius), fill='#242323')
+for x in (205,526):
+    draw.ellipse((x-35,8,x+11,54),fill='#242323')
+# The product photo is oblique: the silver cap is to the right of
+# the mounting axis. Use the corresponding jack center as the axis.
+hp_axes=(571,598)
+for x in hp_axes:
+    for yy in range(7,35):
+        fade=min(1,(yy-7)/3,(34-yy)/5)
+        for xx in range(x-22,x+2):
+            edge=min(1,(xx-(x-22))/3,(x+1-xx)/3)
+            amount=max(0,fade*edge)
+            a=np.array(front.getpixel((x-22,yy)))
+            b=np.array(front.getpixel((x+2,yy)))
+            mix=a+(b-a)*(xx-(x-22))/24
+            old=np.array(front.getpixel((xx,yy)))
+            front.putpixel((xx,yy),tuple(np.uint8(old*(1-amount)+mix*amount)))
 for x in [*range(305, 388, 10), 447, 456]:
     draw.rectangle((x-15, 13, x-9, 54), fill='#151914')
 mesh['primitives'][0]['material'] = material_for(
@@ -36,8 +50,9 @@ detail['buttons'] = [
     button('pad', 242, 233), button('meter', 488, 199),
     button('linked', 260, 233), button('polarity', 260, 215),
     button('channel', 260, 198), button('alt', 488, 216),
-    button('dim', 488, 233), button('mute', 526, 216, 12, 12),
-    button('listen', 572, 229, 14, 14, 1), button('listen', 608, 229, 14, 14, 2),
+    button('dim', 488, 233),
+    button('listen', hp_axes[0], 229, 12, 12, 1),
+    button('listen', hp_axes[1], 229, 12, 12, 2),
 ]
 def place(node, uv, factor=1):
     node['translation'] = (np.array([*uv, 1]) @ basis + PANEL * .003).tolist()
@@ -46,7 +61,7 @@ def place(node, uv, factor=1):
 # The large orange and green dials have fixed rings. Both headphone caps
 # share one small rotor mesh and have their own physical pivot.
 for idx, (x, y, factor) in enumerate(((205, 216, .88), (526, 216, .88),
-                                      (573, 199, 1), (600, 199, 1))):
+                                      (hp_axes[0], 201, 1), (hp_axes[1], 201, 1))):
     label = f'{apollo} control {idx:02} single relief'
     _, node = nodes[label]
     uv = point_uv((x, y), crop)
@@ -62,6 +77,9 @@ nodes[apollo + ' control 02 single relief'][1].update({
     key: copy.deepcopy(nodes[apollo + ' control 03 single relief'][1][key])
     for key in ('mesh', 'scale', 'extras')
 })
+for idx in (2,3):
+    # Millimetre model supplied in APOLLO_headphone.glb, 13.65 mm diameter.
+    nodes[f'{apollo} control {idx:02} single relief'][1]['scale']=[1,1,1]
 fusion = 'Solid State Logic Fusion'
 _, ssl = nodes[fusion + ' original faceplate']
 _, basis = section(model, ssl)
@@ -104,7 +122,11 @@ positions = [(160,159),(160,245),(237,246),(320,246),(400,159),(400,246),
 for idx, (x,y) in enumerate(positions):
     seal_hole(front,x-1,y-18,34 if idx in (0,1,7,8) else 32,.10)
     _, node = nodes[f'{zener} control {idx:02} single relief']
-    place(node, point_uv((x,y),crop),.96)
+    place(node, point_uv((x,y),crop))
+    # TG12413_red/blue use metres in the ZIP. Keep their original depth
+    # and profile; only the sidechain selectors are slightly smaller.
+    physical_scale=.91 if idx in (3,10) else 1.05 if idx in (0,1,7,8) else 1
+    node['scale']=[physical_scale]*3
 detail = face['extras']['hardware']
 detail['power']=[*point_uv((510,53),crop),.027]
 detail['buttons']=[
@@ -121,18 +143,33 @@ detail['meters'] = [
 ]
 mesh['primitives'][0]['material'] = material_for(model,front,zener+' · frontal comercial',.12,.51)
 
-# Center each right-rack module switch below its own controls; keep the
-# paired columns symmetric and stagger large rotary caps away from switches.
-for family in ('API Lunchbox 500 Series', 'SSL 500 Series'):
-    _, face = nodes[family + ' original faceplate']
-    _, basis = section(model, face)
-    for _, node in nodes.values():
-        if not node['name'].startswith(family + ' control '):
-            continue
-        u, v, _ = np.linalg.solve(basis.T, np.array(node['translation']) - PANEL*.003)
-        slot = min(7, max(0, round((u*1250-96)/135)))
-        center = (96+slot*135)/1250
-        place(node, (center + (u-center)*.78, v), .91)
+# Positions within each series 500 strip, in logical control order.
+# Use a staggered Maag row and paired SSL rows, leaving names at the
+# top and the original status indicator at the bottom.
+single=lambda count: [(0, (i+.22)/(count-.56)) for i in range(count)]
+maag=[(-.20,.04),(-.29,.20),(.17,.29),(-.25,.45),(.13,.58),(-.22,.73),(.15,.86)]
+dyn=[(-.22,.05),(.16,.18),(-.25,.34),(-.25,.58),(.16,.70),(-.25,.85)]
+pre=[(-.23,.14),(.18,.29),(-.23,.48),(.17,.74)]
+eq=[(dx,.07+row*.20) for row in range(5) for dx in (-.23,.19)]
+pair=[(0,.22),(.05,.56)]
+layouts={
+    'API Lunchbox 500 Series':[maag,dyn,pre,eq,dyn,dyn,pre,pair],
+    'SSL 500 Series':[single(7),maag,single(7),eq,pair,single(4),single(5),single(3)],
+}
+for family,strips in layouts.items():
+    _,face=nodes[family+' original faceplate']
+    _,basis=section(model,face)
+    nodes_by_number=sorted((node for _,node in nodes.values()
+                           if node['name'].startswith(family+' control ')),
+                           key=lambda node:node['name'])
+    assert len(nodes_by_number)==sum(map(len,strips))
+    i=0
+    for slot,points in enumerate(strips):
+        for dx,dy in points:
+            u=(96+135*(slot+dx))/1250
+            v=(65+207*dy)/320
+            place(nodes_by_number[i],(u,v),.88 if len(points)>=6 else .95)
+            i+=1
 model.compact()
 model.write(Path(sys.argv[2]))
 
