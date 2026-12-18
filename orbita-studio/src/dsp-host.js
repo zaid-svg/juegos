@@ -34,7 +34,7 @@ export function legacyReturnLatency(path,powered,state,compressorDelay){
  for(const id of path){
   if(!powered(id))continue;
   if(id==='opto'||id==='zener'||id==='api'||id==='ssl500'||
-     id==='fusion'&&(state.fusion.drive||state.fusion.density))return null;
+     id==='fusion'&&(state.fusion.transformer||(state.fusion.driveIn!==0&&(state.fusion.drive||state.fusion.density))))return null;
   if(id==='fet'||id==='limiter'){
    if(!Number.isInteger(compressorDelay))return null;
    total+=compressorDelay;

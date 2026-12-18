@@ -133,7 +133,7 @@ function updateLeds(){const now=performance.now(),route=engine.route();for(const
   g.putImageData(lit?lamp.original:lamp.off,lamp.x,lamp.y);
   changed=true;
  }
- for(const b of f.banks){let peak=0,gr=false;if(on&&(!b.module||engine.modulePower[f.id+':'+b.module])){if(b.source.startsWith('input'))peak=engine.peak(engine.stereoTap?.interface?.[+b.source.slice(-1)]);else if(b.source.startsWith('out'))peak=engine.peak((f.id==='interface'?engine.an:engine.stereoTap?.[f.id])?.[+b.source.slice(-1)]);else if(b.source==='gr'){
+ for(const b of f.banks){let peak=0,gr=false;if(on&&(!b.module||engine.modulePower[f.id+':'+b.module])){if(b.source.startsWith('input'))peak=engine.peak((engine.state.interface.meter?engine.an:engine.stereoTap?.interface)?.[+b.source.slice(-1)]);else if(b.source.startsWith('out'))peak=engine.peak((f.id==='interface'?engine.an:engine.stereoTap?.[f.id])?.[+b.source.slice(-1)]);else if(b.source==='gr'){
    gr=true;
    const block=engine.fx?.[f.id]?.modules?.[b.module-1];
    const comp=block?.nodes.find(node=>typeof node.reduction==='number');
@@ -234,20 +234,34 @@ function setup({scene}){
 }
 const loader=new GLTFLoader();if(globalThis.ORBITA_MODEL){loader.parse(Uint8Array.from(atob(globalThis.ORBITA_MODEL),s=>s.charCodeAt(0)).buffer,'',setup,e=>{$('load').textContent='Error del modelo: '+e.message})}else loader.load(asset('assets/studio.glb'),setup,undefined,e=>{$('load').textContent='Error del modelo: '+e.message});
 function buttonSetup(){
- const u=UNITS.find(unit=>unit.id==='fet'),f=faces.fet;
- for(const [param,x,y,value] of f?.hardware?.buttons||[]){
-  const p=u.params.find(paramInfo=>paramInfo.id===param);
-  const m=new T.Mesh(new T.BoxGeometry(.012,.016,.005),switchCap);
-  m.position.copy(facePoint(f,x,y,.003));
-  m.rotation.x=-.78;m.userData.button={u,p,value};m.userData.unit=u.id;
-  faceButtons.push({m,param,value,rest:m.position.clone()});
-  S.add(m);pickables.push(m);
+ for(const u of UNITS){
+  const f=faces[u.id];
+  for(const [param,x,y,value,width,height,photo] of f?.hardware?.buttons||[]){
+   const p=u.params.find(paramInfo=>paramInfo.id===param);
+   if(!p)continue;
+   const w=width?(f.box.max.x-f.box.min.x)*width:.012;
+   const h=height?(f.box.max.y-f.box.min.y)*height/Math.sin(.78):.016;
+   const material=new T.MeshStandardMaterial({
+    color:photo?0xffcc66:0x333436,roughness:.53,transparent:!!photo,depthWrite:!photo
+   });
+   const m=new T.Mesh(new T.BoxGeometry(w,h,.004),material);
+   m.position.copy(facePoint(f,x,y,.003));
+   m.rotation.x=-.78;m.userData.button={u,p,value};m.userData.unit=u.id;
+   faceButtons.push({m,u,param,value,photo,rest:m.position.clone()});
+   S.add(m);pickables.push(m);
+  }
  }
  updateFaceButtons();
 }
 function updateFaceButtons(){
- for(const {m,param,value,rest} of faceButtons){
-  m.position.copy(rest).addScaledVector(PANEL,engine.state.fet[param]===value?-.0025:0);
+ for(const {m,u,param,value,photo,rest} of faceButtons){
+  const current=engine.state[u.id][param];
+  const active=value==null?!!current:current===value;
+  if(photo)m.material.opacity=active?.32:0;
+  else{
+   m.position.copy(rest).addScaledVector(PANEL,active?-.002:0);
+   m.material.emissive.setHex(active?0xb1601f:0);
+  }
  }
 }
 // Draw fixed socket and fastener geometry once per material. Keep original
@@ -348,7 +362,10 @@ function set(uid,pid,v){
  }
  engine.set(uid,pid,v);
  updateKnob(uid,p,v);
- if(uid==='fet'&&(pid==='ratio'||pid==='meter')){updateFaceButtons();requestFrame()}
+ if(uid==='interface'&&pid==='channel'){
+  updateKnob(uid,u.params[0],engine.state.interface.preamp);
+ }
+ if(faceButtons.some(button=>button.u===u&&button.param===pid)){updateFaceButtons();requestFrame()}
  if(pid==='power')updateSwitches();
  emit('param',{unit:uid,param:pid,value:v});
 }
@@ -590,6 +607,9 @@ function clearPointer(){
 }
 function activateControl(u,p,value){
  if(p.id==='power'){toggleSwitch(u.id);return}
+ if(u.id==='fusion'&&p.id==='bypass'&&!engine.power.fusion){
+  power('fusion',true);set('fusion','bypass',0);status('SSL Fusion · activo');return;
+ }
  set(u.id,p.id,value);
  const display=engine.state[u.id][p.id];
  status(p.label+' · '+(p.type==='switch'?(display?'activado':'desactivado'):Number(display.toFixed(2))));
@@ -632,6 +652,7 @@ R.domElement.addEventListener('pointerup',e=>{
  clearPointer();
  if(gesture){
   if(last)activateControl(last.u,last.p,last.v);
+  else if(click&&gesture.u.id==='interface'&&gesture.p.id==='monitor')activateControl(gesture.u,gesture.u.params.find(p=>p.id==='mute'),engine.state.interface.mute?0:1);
   else if(click&&gesture.p.type==='switch')activateControl(gesture.u,gesture.p,gesture.v?0:1);
   else if(click&&(mode!=='unit'||inspectedUnit!==gesture.u.id))inspectUnit(gesture.u.id);
   return;
@@ -654,7 +675,7 @@ R.domElement.addEventListener('pointerup',e=>{
  if(hit.jack){if(mode!=='P')view('P');selectJack(...hit.jack);return}
  if(hit.button&&isRack()){
   const {u,p,value}=hit.button;
-  activateControl(u,p,value??(engine.state[u.id][p.id]?0:1));
+  activateControl(u,p,p.id==='listen'&&engine.state[u.id].listen===value?0:value??(engine.state[u.id][p.id]?0:1));
   return;
  }
  if(hit.unit){inspectUnit(hit.unit);return}
