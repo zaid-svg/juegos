@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFont
 
 from replace_rack_hardware import material_for, point_uv, section, seal_hole, rectangular_uv
 from rebuild_photographic_model import Model, PANEL
@@ -148,7 +148,7 @@ mesh['primitives'][0]['material'] = material_for(model,front,zener+' · frontal 
 # top and the original status indicator at the bottom.
 single=lambda count: [(0, (i+.22)/(count-.56)) for i in range(count)]
 maag=[(-.20,.04),(-.29,.20),(.17,.29),(-.25,.45),(.13,.58),(-.22,.73),(.15,.86)]
-dyn=[(-.22,.05),(.16,.18),(-.25,.34),(-.25,.58),(.16,.70),(-.25,.85)]
+dyn=[(dx,dy) for dy in (.30,.53,.76) for dx in (-.23,.19)]
 pre=[(-.23,.14),(.18,.29),(-.23,.48),(.17,.74)]
 eq=[(dx,.07+row*.20) for row in range(5) for dx in (-.23,.19)]
 pair=[(0,.22),(.05,.56)]
@@ -156,20 +156,39 @@ layouts={
     'API Lunchbox 500 Series':[maag,dyn,pre,eq,dyn,dyn,pre,pair],
     'SSL 500 Series':[single(7),maag,single(7),eq,pair,single(4),single(5),single(3)],
 }
+legend=ImageFont.load_default(size=12)
 for family,strips in layouts.items():
     _,face=nodes[family+' original faceplate']
-    _,basis=section(model,face)
+    mesh,basis=section(model,face)
+    primitive=mesh['primitives'][0]
+    front=model.texture(primitive['material'])
+    draw=ImageDraw.Draw(front)
     nodes_by_number=sorted((node for _,node in nodes.values()
                            if node['name'].startswith(family+' control ')),
                            key=lambda node:node['name'])
     assert len(nodes_by_number)==sum(map(len,strips))
     i=0
     for slot,points in enumerate(strips):
-        for dx,dy in points:
-            u=(96+135*(slot+dx))/1250
-            v=(65+207*dy)/320
-            place(nodes_by_number[i],(u,v),.88 if len(points)>=6 else .95)
+        left=30+slot*135
+        # The teardown template includes holes and labels from a different
+        # module. Keep the photographed borders and meter on dynamic strips,
+        # then print legends for the controls installed in this simulator.
+        first=112 if points is dyn else 45
+        metal=np.asarray(front.crop((left+6,first,left+10,277))).copy()
+        for y in range(first,277):
+            color=tuple(np.uint8(np.median(metal[y-first],axis=0)))
+            draw.line((left+7,y,left+124,y),fill=color)
+        for j,(dx,dy) in enumerate(points):
+            x=96+135*(slot+dx)
+            y=65+207*dy
+            place(nodes_by_number[i],(x/1250,y/320),.88 if len(points)>=6 else .95)
+            label=('GAIN','FREQ','LEVEL','RATIO','COLOR')[j%5]
+            if all(abs(off)<.06 for off,_ in points):
+                draw.text((x+24,y),label,font=legend,anchor='lm',fill='#eae6da')
+            else:
+                draw.text((x,y+16),label,font=legend,anchor='mt',fill='#eae6da')
             i+=1
+    primitive['material']=material_for(model,front,family+' · leyendas del rack',.12,.51)
 model.compact()
 model.write(Path(sys.argv[2]))
 
