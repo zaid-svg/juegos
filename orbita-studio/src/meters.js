@@ -9,3 +9,10 @@ export const LED_SPECS={
 };
 export const dbfs=peak=>Math.max(-96,20*Math.log10(Math.max(1e-8,peak)));
 export function ledCount(peak,count){const db=dbfs(peak);if(db< -48)return 0;const limits=count===10?[-48,-36,-30,-24,-18,-12,-9,-6,-3,-.1]:count===15?[-48,-42,-36,-30,-24,-18,-15,-12,-9,-6,-4,-3,-2,-1,-.1]:[-36,-24,-15,-6,-.1];return limits.filter(v=>db>=v).length}
+export function vuDeflection(rms,reference){
+ const vu=dbfs(rms*Math.SQRT2)-reference;
+ if(vu<=-20)return 0;
+ if(vu<=-10)return (vu+20)*.023;
+ if(vu<=0)return .23+(vu+10)*.051;
+ return Math.min(1,.74+vu*.08667);
+}

@@ -4,7 +4,7 @@ import {RoomEnvironment} from 'three/addons/environments/RoomEnvironment.js';
 import {UNITS,BANKS} from './units.js';
 import {Engine} from './audio.js';
 import {DEFAULT_PAIRS,SHORT,portLabel,pair} from './routing.js';
-import {LED_SPECS,ledCount} from './meters.js';
+import {LED_SPECS,ledCount,vuDeflection} from './meters.js';
 import {buildRoom} from './room.js';
 const $=id=>document.getElementById(id),engine=new Engine(),status=s=>{$('info').textContent=s};
 const R=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'});R.toneMapping=T.ACESFilmicToneMapping;R.toneMappingExposure=.83;R.shadowMap.enabled=true;R.shadowMap.type=2;R.shadowMap.autoUpdate=false;document.body.prepend(R.domElement);
@@ -28,6 +28,7 @@ R.domElement.addEventListener('webglcontextrestored',()=>{
 const actualDpr=()=>Math.min(devicePixelRatio||1,R.capabilities.maxTextureSize/Math.max(innerWidth,innerHeight));
 function renderDpr(){
  const native=actualDpr();
+ if(engine.profile==='eco')return Math.min(native,1,Math.sqrt(1250000/(innerWidth*innerHeight)));
  if(qualityMode==='native')return native;
  const budget=Math.min(native,2,Math.sqrt(2400000/(innerWidth*innerHeight)));
  return budget*(qualityMode==='smooth'?.66:resolutionScale);
@@ -92,7 +93,7 @@ let screenMode='off',customScreen=null,screenDirty=true,exportBusy=false;functio
 const studioHint='Clic para acercarte · arrastrá el fondo para mirar · Esc para alejarte';
 const switches=new Map(), chassis=new Map();
 let patchBatches=[];
-const jacks={A:[],B:[]},faces={},knobs=new Map(),faceButtons=[],pickables=[wall],clip=[],cones=[],meters=[],ledFaces=[],cables=[];let pending=null,patchMesh=null;const laptopParts=[],rgbMaterials=new Map();let laptopVisible=false,rgbAnimated=true,rgbTime=0;
+const jacks={A:[],B:[]},faces={},knobs=new Map(),apolloLights=new Set(),faceButtons=[],pickables=[wall],clip=[],cones=[],meters=[],ledFaces=[],cables=[];let pending=null,patchMesh=null;const laptopParts=[],rgbMaterials=new Map();let laptopVisible=false,rgbAnimated=true,rgbTime=0;
 function setLaptop(on){laptopVisible=!!on;for(const o of laptopParts)o.visible=laptopVisible;laptopShadow.visible=laptopVisible;$('laptop').setAttribute('aria-pressed',String(laptopVisible));$('laptop').textContent=laptopVisible?'Laptop · visible':'Laptop · oculta';invalidateShadow();emit('laptop',{visible:laptopVisible})}
 function setRGB(on){rgbAnimated=!!on;$('rgb').setAttribute('aria-pressed',String(rgbAnimated));$('rgb').textContent=rgbAnimated?'RGB · animado':'RGB · fijo';emit('rgb',{animated:rgbAnimated})}
 function animateRGB(t){if(!rgbAnimated||t-rgbTime<45)return;rgbTime=t;for(const [m,i] of rgbMaterials){const hue=(t/8500+i*.16)%1;m.emissive.setHSL(hue,.92,.43);m.color.setHSL(hue,.75,.14)}}
@@ -111,14 +112,21 @@ function sharpenMap(old){if(!old?.image)return old;if(hdMaps.has(old))return hdM
 
 function clipLED(o,ch){const old=o.material.map;if(!old?.image)return;const im=old.image,{c,g,tex}=textureCanvas(im.width,im.height);g.drawImage(im,0,0);transferUV(tex,old);const x=Math.round(.727*c.width),y=Math.round(.452*c.height),r=Math.max(2,Math.round(c.width*.004));const original=g.getImageData(x-r,y-r,r*2+1,r*2+1);o.material=o.material.clone();o.material.map=tex;clip[ch]={until:0,last:-1,paint(v){if(v===this.last)return;this.last=v;g.putImageData(original,x-r,y-r);if(v!==1){const a=g.getImageData(x-r,y-r,r*2+1,r*2+1);for(let i=0;i<a.data.length;i+=4){const R=a.data[i],G=a.data[i+1],B=a.data[i+2];if(G>R*1.06&&G>B*1.06){a.data[i]=v===2?Math.min(255,G*1.45):R*.45;a.data[i+1]=v===2?G*.13:G*.28;a.data[i+2]=B*.35}}g.putImageData(a,x-r,y-r)}tex.needsUpdate=true}}}
 function meterSetup(){for(const [id,f] of Object.entries(faces)){for(const [file,x,y,r,b,type] of f.hardware?.meters||[]){const im=new Image();im.onload=()=>{const w=(f.box.max.x-f.box.min.x)*(r-x),h=(f.box.max.y-f.box.min.y)/Math.sin(.78)*(b-y);const {c,g,tex}=textureCanvas(288,Math.max(54,Math.round(288*h/w)));const mesh=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:tex,toneMapped:false}));mesh.position.copy(facePoint(f,(x+r)/2,(y+b)/2,.003));mesh.rotation.x=-.78;S.add(mesh);g.drawImage(im,0,0,c.width,c.height);if(!engine.isPowered(id)){g.fillStyle='rgba(5,7,10,.67)';g.fillRect(0,0,c.width,c.height)}tex.needsUpdate=true;requestFrame();meters.push({id,file,type,im,c,g,tex,level:0,last:-1})};im.src=asset('assets/meters/'+file+'.webp')}}}
-function meterDraw(){const signal=engine.node&&engine.route().ok;for(const m of meters){const on=engine.isPowered(m.id)&&signal,fx=engine.fx?.[m.id],a=m.id==='opto'&&engine.state.opto.meter===0?engine.inputTap?.opto:engine.tap?.[m.id],pk=on&&!(m.id==='fet'&&engine.state.fet.meter===3)?engine.peak(a):0,gr=m.type==='gr'||m.id==='opto'&&engine.state.opto.meter===1||m.id==='fet'&&engine.state.fet.meter===0;const v=gr?(on?Math.min(1,Math.max(0,-(fx?.n.comp?.reduction||0)/20)):0):Math.max(0,Math.min(1,(20*Math.log10(pk+1e-8)+30)/30));m.level+=(v-m.level)*.32;const q=Math.round(m.level*60),powered=!!engine.isPowered(m.id),key=q+':'+powered;if(key===m.last)continue;m.last=key;let {c,g,im,tex}=m;const w=c.width,h=c.height;g.drawImage(im,0,0,w,h);
- {const cx=w*(m.id==='fet'?.41:m.id==='opto'?.56:.5),cy=h*.98,angle=-.67+m.level*1.32,radius=h*.78;g.strokeStyle=m.type==='gr'?'#e8bd81':'#261b17';g.lineWidth=Math.max(1,w*.005);g.beginPath();g.moveTo(cx,cy);g.lineTo(cx+Math.sin(angle)*radius,cy-Math.cos(angle)*radius);g.stroke()}if(!powered){g.fillStyle='rgba(5,7,10,.67)';g.fillRect(0,0,w,h)}tex.needsUpdate=true}}
+function meterDraw(){const signal=engine.node&&engine.route().ok;for(const m of meters){const on=engine.isPowered(m.id)&&signal,fx=engine.fx?.[m.id],a=m.id==='opto'&&engine.state.opto.meter===0?engine.inputTap?.opto:engine.tap?.[m.id],rms=on&&!(m.id==='fet'&&engine.state.fet.meter===3)?engine.rms(a):0,gr=m.type==='gr'||m.id==='opto'&&engine.state.opto.meter===1||m.id==='fet'&&engine.state.fet.meter===0;const v=gr?(on?Math.min(1,Math.max(0,-(fx?.n.comp?.reduction||0)/20)):0):vuDeflection(rms,engine.referenceDb);m.level+=(v-m.level)*.32;const q=Math.round(m.level*60),powered=!!engine.isPowered(m.id),key=q+':'+powered;if(key===m.last)continue;m.last=key;let {c,g,im,tex}=m;const w=c.width,h=c.height;g.drawImage(im,0,0,w,h);
+ {
+  const vertical=m.type==='gr';
+  const tipX=vertical?w*(.24-.13*Math.sin(m.level*Math.PI)):w*(.14+.72*m.level);
+  const tipY=vertical?h*(.18+.69*m.level):h*(.53-.19*Math.sin(m.level*Math.PI));
+  g.strokeStyle=vertical?'#e8bd81':'#261b17';
+  g.lineWidth=Math.max(1,w*.0045);
+  g.beginPath();g.moveTo(w*(vertical?.70:.5),h*(vertical?.52:.995));g.lineTo(tipX,tipY);g.stroke();
+ }if(!powered){g.fillStyle='rgba(5,7,10,.67)';g.fillRect(0,0,w,h)}tex.needsUpdate=true}}
 // Reuse photograph's real UVs, so meters stay fixed on the recessed front panel.
 function initLeds(id,o){const spec=LED_SPECS[id],lampSpec=o.userData.hardware?.lamps,map=o.material.map;if((!spec&&!lampSpec?.length)||!map?.image)return;const im=map.image,{c,g,tex}=textureCanvas(im.width,im.height);g.drawImage(im,0,0,c.width,c.height);transferUV(tex,map);const sx=c.width/(spec?.size[0]||im.width),sy=c.height/(spec?.size[1]||im.height);o.material=o.material.clone();o.material.map=tex;
  const banks=(spec?.banks||[]).map(b=>({...b,last:-1}));
  const lamps=(lampSpec||[]).map(([u,v,rx,ry,module])=>{const x=Math.max(0,Math.floor((u-rx)*c.width)),y=Math.max(0,Math.floor((v-ry)*c.height)),w=Math.min(c.width-x,Math.ceil(2*rx*c.width)),h=Math.min(c.height-y,Math.ceil(2*ry*c.height));const original=g.getImageData(x,y,w,h);const off=g.getImageData(x,y,w,h);for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){const i=(yy*w+xx)*4,d=Math.hypot((xx-w/2)/(w/2),(yy-h/2)/(h/2)),a=Math.max(0,Math.min(1,(1-d)*3));const k=1-.78*a;for(let c=0;c<3;c++)off.data[i+c]*=k}return{x,y,original,off,module,lastPower:null}});
  ledFaces.push({id,c,g,tex,banks,lamps,sx,sy});}
-function updateLeds(){const route=engine.route();for(const f of ledFaces){const on=!!engine.node&&route.ok&&engine.isPowered('interface')&&engine.isPowered(f.id)&&(f.id==='interface'||route.path.includes(f.id));let changed=false;const {g,sx,sy}=f;const powered=!!engine.isPowered(f.id);for(const lamp of f.lamps){
+function updateLeds(){const now=performance.now(),route=engine.route();for(const f of ledFaces){const on=!!engine.node&&route.ok&&engine.isPowered('interface')&&engine.isPowered(f.id)&&(f.id==='interface'||route.path.includes(f.id));let changed=false;const {g,sx,sy}=f;const powered=!!engine.isPowered(f.id);for(const lamp of f.lamps){
   const lit=powered&&(!lamp.module||engine.modulePower[f.id+':'+lamp.module]);
   if(lamp.lastPower===lit)continue;
   lamp.lastPower=lit;
@@ -131,7 +139,10 @@ function updateLeds(){const route=engine.route();for(const f of ledFaces){const 
    const comp=block?.nodes.find(node=>typeof node.reduction==='number');
    peak=Math.min(1,Math.abs(comp?.reduction||0)/18);
   }}
- const count=gr?Math.round(peak*b.count):ledCount(peak,b.count);if(count===b.last)continue;b.last=count;changed=true;
+ const elapsed=Math.min(100,now-(b.sampledAt??now));
+ b.sampledAt=now;
+ b.level=on?Math.max(peak,(b.level||0)*Math.exp(-elapsed/175)):0;
+ const count=gr?Math.round(b.level*b.count):ledCount(b.level,b.count);if(count===b.last)continue;b.last=count;changed=true;
  for(let i=0;i<b.count;i++){const x=b.x*sx,y=(b.y-i*b.dy)*sy,w=b.w*sx,h=b.h*sy;
   g.fillStyle='#151b16';g.beginPath();if(b.round)g.ellipse(x,y,w*1.25,h*1.25,0,0,Math.PI*2);else g.rect(x-w*.67,y-h*.82,w*1.34,h*1.64);g.fill();
   const lit=i<count;g.fillStyle=lit?(i>=b.count-1?'#f46b50':i>=b.count-3?'#e8c468':'#8ccb55'):'#354039';g.beginPath();if(b.round)g.ellipse(x,y,w*.72,h*.72,0,0,Math.PI*2);else g.rect(x-w*.5,y-h*.5,w,h);g.fill();
@@ -158,6 +169,14 @@ function setup({scene}){
  for(const o of nodes){if(handled.has(o))continue;const n=orig(o);
   const j=n.match(/^PX3000 ([AB]) (\d\d)\s*$/);
   const k=n.match(/control (\d+) single relief$/);
+  if(o.userData.apolloBezel){
+   for(const part of meshParts(o)){
+    part.castShadow=false;
+    if(part.material?.emissive?.getHex())apolloLights.add(part.material);
+    handled.add(part);
+   }
+   continue;
+  }
   if(n.includes(' solid steel chassis')){
    chassis.set(n,o);
    const unit=UNITS.find(u=>n.startsWith(u.model));
@@ -176,10 +195,11 @@ function setup({scene}){
      continue;
     }
     const rebuilt=!!o.userData.teardownControl;
-    const binding={u,p,q:o.quaternion.clone(),rebuilt};
+    const parts=meshParts(o);
+    const binding={u,p,q:o.quaternion.clone(),rebuilt,parts};
     o.userData.knob=binding;
     knobs.set(u.id+':'+p.id,o);
-    for(const part of meshParts(o)){
+    for(const part of parts){
      if(rebuilt){part.castShadow=false;part.receiveShadow=false}
      part.userData.unit=u.id;
      part.userData.knob=binding;
@@ -269,9 +289,12 @@ function batchStaticHardware(parts){
 function batchRotaryControls(){
  const groups=new Map();
  for(const control of knobs.values()){
-  if(!control.userData.teardownControl||!control.isMesh)continue;
-  if(!groups.has(control.geometry))groups.set(control.geometry,[]);
-  groups.get(control.geometry).push(control);
+  const binding=control.userData.knob;
+  if(!binding?.rebuilt)continue;
+  for(const part of binding.parts){
+   if(!groups.has(part.geometry))groups.set(part.geometry,[]);
+   groups.get(part.geometry).push(part);
+  }
  }
  for(const controls of groups.values()){
   if(controls.length<2)continue;
@@ -293,16 +316,18 @@ function batchRotaryControls(){
 function updateKnob(uid,p,v){
  const o=knobs.get(uid+':'+p.id);
  if(!o)return;
- const {q,rebuilt}=o.userData.knob;
+ const {q,rebuilt,parts}=o.userData.knob;
  const position=controlPosition(p,v);
- const tilt=p.type==='switch';
+ const dial=uid==='pultec'&&p.id==='power';
+ const tilt=p.type==='switch'&&!dial;
  const zero=rebuilt&&!tilt?.5:controlPosition(p,p.def);
- const turn=(position-zero)*(tilt?.66:Math.PI*1.5)*(p.reverse?-1:1);
+ const turn=(position-zero)*(tilt?.66:dial?1.05:Math.PI*1.5)*(p.reverse?-1:1);
  o.quaternion.setFromAxisAngle(tilt?SWITCH_AXIS:PANEL,-turn).multiply(q);
- const instance=o.userData.instance;
- if(instance){
-  o.updateWorldMatrix(true,false);
-  instance.batch.setMatrixAt(instance.index,o.matrixWorld);
+ o.updateWorldMatrix(true,true);
+ for(const part of parts){
+  const instance=part.userData.instance;
+  if(!instance)continue;
+  instance.batch.setMatrixAt(instance.index,part.matrixWorld);
   instance.batch.instanceMatrix.needsUpdate=true;
  }
  requestFrame();
@@ -328,6 +353,7 @@ function set(uid,pid,v){
  emit('param',{unit:uid,param:pid,value:v});
 }
 function updateSwitches(){
+ for(const light of apolloLights)light.emissiveIntensity=engine.isPowered('interface')?.7:0;
  for(const u of UNITS){
   const p=u.params.find(p=>p.id==='power');
   if(p)updateKnob(u.id,p,engine.state[u.id].power);
@@ -436,10 +462,17 @@ function mountSwitch(id,at,tilt,width,onColor,module=null,faceHeight=null){
 }
 function mountSwitches(){
  for(const [id,face] of Object.entries(faces)){
-  if(!face.hardware?.power)continue;
+  if(!face.hardware?.power||id==='pultec')continue;
   const [x,y,width]=face.hardware.power;
   mountSwitch(id,facePoint(face,x,y,.002),-.78,width*(face.box.max.x-face.box.min.x),
    0xbc8b44,null,id==='opto'?.043:null);
+ }
+ const dial=knobs.get('pultec:power');
+ if(dial){
+  const hit=powerTarget('pultec',.017,.019);
+  dial.getWorldPosition(hit.position).addScaledVector(PANEL,.014);
+  hit.rotation.x=-.78;
+  S.add(hit);
  }
  for(const rack of BANKS){
   const face=faces[rack.id];
@@ -507,7 +540,7 @@ function drawCables(){
  }patchBatches=batchStaticHardware(cables.flatMap(c=>[c.mesh,...c.plugs]));
  invalidateShadow();
 }
-function patchUpdate(){engine.patch();drawCables();renderPatch();const r=engine.route();status(r.ok?'Ruteo estéreo OK · '+r.path.join(' → '):r.reason);emit('patch',r)}
+function patchUpdate(){engine.patch();drawCables();renderPatch();parallelStatus();const r=engine.route();status(r.ok?'Ruteo estéreo OK · '+r.path.join(' → '):r.reason);emit('patch',r)}
 function patchPort(out,input){engine.connect(out,input);patchUpdate()}
 function connect(a,b){engine.connectPair(a,b);patchUpdate()}
 function disconnect(a){engine.cables.delete(pair(a,0));engine.cables.delete(pair(a,1));patchUpdate()}
@@ -523,7 +556,18 @@ function createPatchLabels(){if(!jacks.A[0]||!jacks.B[0])return;
  }
 }
 function renderPatch(){const root=$('patchgrid');if(!$('patchdialog').open)return;root.replaceChildren();for(const row of ['A','B']){const header=document.createElement('h3');header.textContent=row==='A'?'Input · Entradas':'Output · Salidas';root.append(header);const rowEl=document.createElement('div');rowEl.className='ports';for(let i=1;i<=24;i++){const b=document.createElement('button');b.innerHTML='<span>'+portLabel(i)+'</span><i></i><small>'+i+'</small>';b.classList.toggle('linked',row==='A'?[...engine.cables.values()].includes(i):engine.cables.has(i));b.classList.toggle('selected',pending?.row===row&&pending.p===i);b.onclick=()=>selectJack(row,i);rowEl.append(b)}root.append(rowEl)}const r=engine.route();$('routeinfo').textContent=r.ok?'Ruta: Apollo → '+[...r.path,'Apollo'].join(' → '):r.reason;const list=$('wirelist');list.replaceChildren();for(const [a,b] of engine.cables){const btn=document.createElement('button');btn.textContent=portLabel(a)+' → '+portLabel(b)+' ×';btn.onclick=()=>{engine.cables.delete(a);patchUpdate()};list.append(btn)}}
-function openPatch(){view('P');$('patchdialog').showModal();renderPatch()}
+function openPatch(){view('P');$('patchdialog').showModal();renderPatch();parallelStatus()}
+function parallelStatus(){
+ $('parallelvalue').textContent=Math.round(engine.parallel*100)+'%';
+ $('parallelstatus').textContent=engine.parallelUnavailable?'Esta ruta tiene un módulo con latencia pendiente de medir. Se escucha la cadena procesada.':
+  engine.parallel&&engine.returnError?engine.returnError:
+  engine.parallel&&engine.returnProcessor?'Mezcla L/R alineada por muestras en el retorno.':'';
+}
+$('patchparallel').oninput=async event=>{
+ engine.setParallel(Number(event.target.value)/100);
+ parallelStatus();
+ if(engine.parallel){engine.init();await engine.enableReturnProcessor();parallelStatus();}
+};
 $('patchnormal').onclick=()=>{engine.cables.clear();engine.modes.fill('thru');engine.modes[0]='normal';pending=null;patchUpdate()};
 $('patchchain').onclick=()=>{engine.cables.clear();engine.modes.fill('thru');for(let i=1;i<=DEFAULT_PAIRS;i++)engine.connectPair(i,i===DEFAULT_PAIRS?1:i+1);pending=null;patchUpdate()};
 $('patchmode').onchange=e=>{engine.modes.fill(e.target.value);patchUpdate()};$('patchclose').onclick=()=>$('patchdialog').close();
@@ -652,17 +696,52 @@ function updateListening(){
  const displaced=T.MathUtils.smoothstep(C.position.distanceTo(HOME),.04,.90);
  engine.listen(C.position,dir,earUp,1-(1-turning)*(1-displaced));
 }
-let lastTick=0,refresh=1000/60;
+$('audio-settings').onclick=()=>{
+ $('dspstatus').textContent=engine.returnProcessor?'Retorno PX3000 activo en AudioWorklet / WASM.':
+  engine.returnError||'El retorno de audio se inicializa al reproducir.';
+ $('dspdialog').showModal();
+};
+$('dsp-close').onclick=()=>$('dspdialog').close();
+$('dsp-profile').onchange=event=>{
+ engine.setProfile(event.target.value);
+ setRenderResolution();
+ if(engine.profile!=='eco')invalidateShadow();
+ $('dspstatus').textContent=engine.profile==='mastering'?
+  'Exportación con protección de salida en doble precisión y estimación de picos a 8×.':
+  engine.profile==='eco'?'Resolución reducida, iluminación estática y menos actualizaciones durante la escucha.':
+   'Reproducción con las etapas de saturación existentes a 4×.';
+};
+$('dsp-monitor').onchange=event=>{
+ engine.setMonitoring(event.target.value);
+ updateListening();
+ $('dspstatus').textContent=engine.monitoring==='physical'?'Salida directa de la Apollo hacia tus monitores.':
+  engine.monitoring==='focus'?'Focus virtual. Filtro aproximado de 90 Hz y subwoofer desactivado.':
+   'Escucha espacial por posición de la cámara.';
+ requestFrame();
+};
+$('dsp-reference').onchange=event=>{
+ engine.setReference(Number(event.target.value));
+ $('dspstatus').textContent='Referencia de los medidores VU y umbrales de compresión actualizada.';
+ requestFrame();
+};
+let lastTick=0,refresh=1000/60,audioProbe=0,audioActivityUntil=0;
 R.setAnimationLoop(t=>{
  const tick=t-lastTick;
  lastTick=t;
  if(tick>=6&&tick<refresh)refresh=tick;
  if(!ready||contextLost||document.hidden||$('game').classList.contains('on'))return;
- const frameInterval=tween||drag||look||engine.node?0:26;
+ if(engine.node&&t-audioProbe>65){
+  audioProbe=t;
+  if(engine.peak(engine.an?.[0])>1e-6||engine.peak(engine.an?.[1])>1e-6)audioActivityUntil=t+550;
+ }
+ const showAudio=!!engine.node&&t<audioActivityUntil;
+ const hasGesture=!!(tween||drag||look&&look!==down);
+ const eco=engine.profile==='eco';
+ const frameInterval=hasGesture?0:engine.node?(eco?55:30):33;
  if(t-lastRender<frameInterval)return;
- const moving=!!(tween||drag||look&&look!==down);
+ const moving=hasGesture;
  const recover=!moving&&resolutionScale<1&&qualityMode==='auto'&&t-lastMotion>750;
- if(!recover&&!moving&&!frameDirty&&!shadowDirty&&!screenDirty&&!engine.node&&!(rgbAnimated&&t-rgbTime>=50)&&!clip.some(c=>c.last===2)&&!cones.some(c=>c.motion))return;
+ if(!recover&&!moving&&!frameDirty&&!shadowDirty&&!screenDirty&&!showAudio&&!(rgbAnimated&&!eco&&t-rgbTime>=50)&&!clip.some(c=>c.last===2)&&!cones.some(c=>c.motion))return;
  if(qualityMode==='auto'&&moving&&lastRender>0&&t-lastRender<350){
   const dt=t-lastRender;
   busyFrames=dt>Math.max(12,refresh*1.55)?busyFrames+1:Math.max(0,busyFrames-1);
@@ -678,7 +757,7 @@ R.setAnimationLoop(t=>{
  const frameMs=Math.max(0,Math.min(50,t-lastRender));
  lastRender=t;
  frameDirty=false;
- if(tween){let k=Math.min(1,(performance.now()-tween.t)/tween.ms),s=k*k*(3-2*k);C.position.lerpVectors(tween.a,tween.pos,s);target.lerpVectors(tween.b,tween.look,s);C.fov=T.MathUtils.lerp(tween.f,tween.fov,s);C.updateProjectionMatrix();if(k===1){const done=tween.done;tween=null;done(true)}}if(C.position.distanceToSquared(target)>1e-7)C.lookAt(target);animateRGB(t);if(queued){const d=queued;queued=null;activateControl(d.u,d.p,d.v)}
+ if(tween){let k=Math.min(1,(performance.now()-tween.t)/tween.ms),s=k*k*(3-2*k);C.position.lerpVectors(tween.a,tween.pos,s);target.lerpVectors(tween.b,tween.look,s);C.fov=T.MathUtils.lerp(tween.f,tween.fov,s);C.updateProjectionMatrix();if(k===1){const done=tween.done;tween=null;done(true)}}if(C.position.distanceToSquared(target)>1e-7)C.lookAt(target);if(!eco)animateRGB(t);if(queued){const d=queued;queued=null;activateControl(d.u,d.p,d.v)}
  if(t-meterTime>(moving?85:55)){meterTime=t;meterDraw();updateLeds();clip.forEach((c,ch)=>{if(engine.node&&engine.isPowered('interface')&&engine.speakers[ch]&&engine.peak(engine.an?.[ch])>=1)c.until=t+450;c.paint(!engine.speakers[ch]?0:t<c.until&&engine.isPowered('interface')?2:1)});}
  for(const c of cones){
   const value=engine.coneDrive(c.ch,c.woofer?0:1);
@@ -688,5 +767,5 @@ R.setAnimationLoop(t=>{
   c.o.position.copy(c.base).addScaledVector(c.dir,c.motion*(c.woofer?.0045:.0014));
  }
  if(t-audioTime>33){audioTime=t;updateListening()}
- if(screenDirty||screenMode==='game'&&t-meterTime<2)screenPaint();if(shadowDirty&&t-lastShadow>70){R.shadowMap.needsUpdate=true;shadowDirty=false;lastShadow=t}R.render(S,C)});
+ if(screenDirty||screenMode==='game'&&t-meterTime<2)screenPaint();if(shadowDirty&&t-lastShadow>70){if(!eco||lastShadow<0)R.shadowMap.needsUpdate=true;shadowDirty=false;lastShadow=t}R.render(S,C)});
 

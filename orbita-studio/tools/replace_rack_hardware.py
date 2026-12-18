@@ -25,8 +25,8 @@ LAYOUT = {
     'Universal Audio 1176LN': ('*1176*',(177,11,1575,232),
         [(408,117),(650,117),(842,73),(843,173)]),
     'Tube-Tech CL 1B': ('cl1.png',(16,29,1520,243),
-        [(298,139),(444,139),(594,139),(1040,218),(746,139),(891,139),
-         (1287,139),(1189,218)]),
+        [(298,139),(444,139),(594,139),(1039,214),(746,139),(891,139),
+         (1287,139),(1193,214)]),
     'Chandler Limited TG12413 Zener Limiter': ('*vintage con*',(20,68,694,309),
         [(135,193),(300,266),(310,193),(182,266),(135,266),(223,266),(354,198),
          (434,193),(587,266),(596,193),(477,266),(438,266),(523,266)]),
@@ -75,9 +75,15 @@ METERS = {
     'cl1.png': [('opto',(1003,84,1193,174),'vu')],
     '*vintage con*': [('zener',(188,103,272,211),'gr'),('zener',(478,102,561,210),'gr')],
 }
+PRINTED_NEEDLES = {
+    'fet':((.141,.49),(.351,.991)),
+    'fusion':((.163,.632),(.360,1.005)),
+    'pultec':((.088,.562),(.332,1.01)),
+}
 LEGENDS = {
     '*Apollo*': [(1433,131,'DIM')],
-    '*Fusion*': [(1025,148,'FREQ'),(1123,148,'FREQ'),(1280,148,'X-OVER'),(1344,148,'SPACE'),(1390,148,'WIDTH')],
+    '*Fusion*': [(1025,151,'FREQ'),(1065,151,'GAIN'),(1123,151,'FREQ'),(1172,151,'GAIN'),
+                 (1234,151,'THRESH'),(1280,151,'X-OVER'),(1344,151,'SPACE'),(1390,151,'WIDTH')],
     'cl1.png': [(1040,202,'METER'),(1189,202,'SIDECHAIN')],
     '*vintage con*': [(182,290,'SC'),(477,290,'SC')],
 }
@@ -92,7 +98,7 @@ def material_for(model, image, name, metal=.25, rough=.55):
         'baseColorTexture':{'index':texture},'metallicFactor':metal,'roughnessFactor':rough}})
 
 
-def seal_hole(image, x, y, radius):
+def seal_hole(image, x, y, radius, feather=.23):
     """Remove a photographed hole or cap now represented by a real object."""
     x,y,radius = map(round,(x,y,radius))
     box = (x-radius,y-radius,x+radius+1,y+radius+1)
@@ -101,7 +107,7 @@ def seal_hole(image, x, y, radius):
     distance = np.hypot(xx,yy)/radius
     ring = old[(distance>.83)&(distance<1.2)]
     fill = np.median(ring,axis=0)
-    amount = np.clip((1-distance)/.23,0,1)[...,None]
+    amount = np.clip((1-distance)/feather,0,1)[...,None]
     image.paste(Image.fromarray(np.uint8(old*(1-amount)+fill*amount)),(box[0],box[1]))
 
 
@@ -113,6 +119,36 @@ def point_uv(point, crop):
 
 def rectangular_uv(rect,crop):
     return point_uv(rect[:2],crop)+point_uv(rect[2:],crop)
+
+
+def meter_card(image, layout):
+    if layout not in PRINTED_NEEDLES:
+        return image
+    pixels=np.asarray(image,dtype=np.float32).copy()
+    h,w=pixels.shape[:2]
+    a,b=[np.array(p)*[w,h] for p in PRINTED_NEEDLES[layout]]
+    direction=b-a
+    length=np.linalg.norm(direction)
+    tangent=direction/length
+    normal=np.array([-tangent[1],tangent[0]])
+    band=max(2.3,h*.036)
+    ys,xs=np.mgrid[:h,:w]
+    rel=np.stack((xs,ys),axis=-1)-a
+    along=rel@tangent
+    offset=rel@normal
+    target=(along>=1)&(along<=length+3)&(np.abs(offset)<band)
+    at=np.argwhere(target)
+    raw=pixels.copy()
+    for y,x in at:
+        center=np.array([x,y])-normal*offset[y,x]
+        xy=np.round(center+np.array([-1.45,1.45])[:,None]*band*normal).astype(int)
+        xy=np.clip(xy,[0,0],[w-1,h-1])
+        left,right=raw[xy[:,1],xy[:,0]]
+        level=(offset[y,x]/band+1)*.5
+        colour=left*(1-level)+right*level
+        alpha=float(np.clip((band-abs(offset[y,x]))/(band*.4),0,1))
+        pixels[y,x]=raw[y,x]*(1-alpha)+colour*alpha
+    return Image.fromarray(np.uint8(np.clip(pixels,0,255)))
 
 
 def section(model, panel):
@@ -131,6 +167,9 @@ def shell(model, chassis, source, pattern, depth):
     lo[0]*=.98
     hi[0]*=.98
     lo[2]=-depth
+    if pattern=='cl1.png':
+        lo[1]*=.67
+        hi[1]*=.67
     cover=source.transform((512,128),Image.Transform.QUAD,
         tuple(v for point in COVERS[pattern] for v in point),Image.Resampling.BICUBIC)
     if pattern in ('*Pultec*','*vintage con*'):
@@ -226,7 +265,20 @@ def rebuild(model, references, assets):
             image=source.crop(crop)
             positions=[point_uv(pt,crop) for pt in points]
             for x,y in points:
-                seal_hole(image,x-l,y-t,round((r-l)*.013))
+                is_apollo_ring=pattern=='*Apollo*' and x in (480,619,1239)
+                seal_hole(image,x-l,y-t,60 if is_apollo_ring else round((r-l)*.013),
+                          .11 if is_apollo_ring else .23)
+            draw=ImageDraw.Draw(image)
+            if pattern=='*Apollo*':
+                draw.rectangle((891-l,53-t,1021-l,154-t),fill=(15,17,16))
+            if pattern=='*Fusion*':
+                for x in (934,969):
+                    draw.rectangle((x-1-l,66-t,x+13-l,180-t),fill=(12,15,13))
+                # This strip carries the individual labels for the extra
+                # controls. Reuse adjacent brushed metal without overprinting.
+                for x in range(1009-l,1414-l):
+                    column=image.crop((x,173-t,x+1,189-t)).resize((1,30))
+                    image.paste(column,(x,137-t))
             x,y,w,h=POWER[pattern]
             seal_hole(image,x-l,y-t,max(w,h)*.54)
             detail={'power':[*point_uv((x,y),crop),w/(r-l)]}
@@ -235,10 +287,9 @@ def rebuild(model, references, assets):
             detail['meters']=[]
             for i,(asset,rect,kind) in enumerate(METERS.get(pattern,[])):
                 label=asset+str(i+1) if i else asset
-                source.crop(rect).save(assets/'meters'/f'{label}.webp',quality=91)
+                meter_card(source.crop(rect),label).save(assets/'meters'/f'{label}.webp',quality=94)
                 detail['meters'].append([label,*rectangular_uv(rect,crop),kind])
-            draw=ImageDraw.Draw(image)
-            font=ImageFont.load_default(size=max(8,round((r-l)*.0095)))
+            font=ImageFont.load_default(size=11 if pattern=='*Fusion*' else max(8,round((r-l)*.0095)))
             for x,y,label in LEGENDS.get(pattern,[]):
                 draw.text((x-l,y-t),label,font=font,anchor='mm',fill='#ece8da',stroke_width=1,stroke_fill='#292827')
             if pattern=='*1176*':
@@ -250,7 +301,26 @@ def rebuild(model, references, assets):
         primitive=mesh['primitives'][0]
         primitive['material']=material_for(model,image,name+' · frontal del despiece',.12,.51)
         panel.setdefault('extras',{})['hardware']=detail
-        shell(model,body,sources[pattern],pattern,.111 if name in BANKS else .158)
+        if pattern=='cl1.png':
+            from rebuild_photographic_model import UP
+            center=np.array([.5,.5,1])@basis
+            pos=model.values(primitive['attributes']['POSITION'])
+            corrected=pos-.37*((pos-center)@UP)[:,None]*UP
+            primitive['attributes']['POSITION']=model.accessor(corrected,3)
+            mesh,basis=section(model,panel)
+            # A recessed blank covers the existing opening around the shorter face.
+            blank=model.add('materials',{'name':'CL 1B · relleno negro de rack',
+                'pbrMetallicRoughness':{'baseColorFactor':[.019,.020,.022,1],'roughnessFactor':.76}})
+            back=pos-PANEL*.005
+            mesh['primitives'].append(model.geometry(back,[PANEL]*4,
+                model.values(primitive['attributes']['TEXCOORD_0']),[0,1,2,0,2,3],blank))
+            # The backdrop belongs to a separate node so controls and meter UVs
+            # continue to follow the dimensions of the real blue face.
+            rear=model.add('meshes',{'primitives':[mesh['primitives'].pop()]})
+            extra=model.add('nodes',{'name':'Relleno del rack · CL 1B','mesh':rear})
+            scene=model.doc['scenes'][model.doc.get('scene',0)]
+            scene['nodes'].append(extra)
+        shell(model,body,sources[pattern],pattern,.126 if name in BANKS else .177)
         controls=sorted((n for n in nodes.values() if n['name'].startswith(name+' control ') and
              n['name'].endswith('single relief')),key=lambda n:int(re.search(r'control (\d+)',n['name'])[1]))
         assert len(controls)==len(positions),(name,len(controls),len(positions))
@@ -278,8 +348,9 @@ if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     for name in ('base','references','output'):
         parser.add_argument(name,type=Path)
+    parser.add_argument('--assets',type=Path)
     args=parser.parse_args()
     model=Model(args.base)
-    rebuild(model,args.references,args.output.parent)
+    rebuild(model,args.references,args.assets or args.output.parent)
     model.write(args.output)
     print('Ocho frontales con chasis y mandos alineados sobre los despieces')

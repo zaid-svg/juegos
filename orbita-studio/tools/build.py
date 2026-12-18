@@ -11,8 +11,10 @@ assets={p.relative_to(root).as_posix():'data:image/'+p.suffix[1:]+';base64,'+b64
         for folder in image_dirs for p in sorted((root/'assets'/folder).glob('*'))
         if p.suffix in {'.webp','.png'}}
 code='const T=globalThis.ORBITA_THREE,GLTFLoader=globalThis.ORBITA_GLTF,RoomEnvironment=globalThis.ORBITA_ENV;\n'
-for n in ['units','routing','wav','audio','meters','room','main']:
- s=(root/'src'/f'{n}.js').read_text(encoding='utf-8');s=re.sub(r'^import .*?;\s*$', '',s,flags=re.M);s=re.sub(r'\bexport (?=(?:const|class|function)\b)','',s);code+=s+'\n'
-scripts='<script>'+ (root/'vendor/runtime.js').read_text(encoding='utf-8')+'</script><script>globalThis.ORBITA_MODEL='+json.dumps(model)+';globalThis.ORBITA_ASSETS='+json.dumps(assets)+';</script><script>(()=>{'+code+'})();</script>'
+for n in ['units','routing','wav','dsp-host','audio','meters','room','main']:
+ s=(root/'src'/f'{n}.js').read_text(encoding='utf-8');s=re.sub(r'^import .*?;\s*$', '',s,flags=re.M);s=re.sub(r'\bexport (?=(?:const|class|(?:async )?function)\b)','',s);code+=s+'\n'
+wasm=b64(root/'assets/orbita-dsp.wasm')
+worklet=(root/'src/orbita-worklet.js').read_text(encoding='utf-8')
+scripts='<script>'+ (root/'vendor/runtime.js').read_text(encoding='utf-8')+'</script><script>globalThis.ORBITA_MODEL='+json.dumps(model)+';globalThis.ORBITA_ASSETS='+json.dumps(assets)+';globalThis.ORBITA_WASM='+json.dumps(wasm)+';globalThis.ORBITA_WORKLET='+json.dumps(worklet)+';</script><script>(()=>{'+code+'})();</script>'
 html=html.replace('<script type="module" src="./src/main.js"></script>',scripts)
 (root/'muestra-google.html').write_text(html,encoding='utf-8')
