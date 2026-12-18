@@ -3,6 +3,9 @@ import {PORT_UNITS,DEFAULT_PAIRS,routePorts,pair,validPort} from './routing.js';
 import {encodeWav} from './wav.js';
 import {alignReturn,createReturnProcessor,focusImpulse,legacyReturnLatency,masterReturn,measureCompressorLatency} from './dsp-host.js';
 const db=v=>10**(v/20), clamp=(a,x,b)=>Math.max(a,Math.min(x,b));
+const FOCAL={
+ bassFloor:35, bassToMid:250, midToTreble:2500, focusFloor:90, filterQ:Math.SQRT1_2
+};
 export class Engine{
  constructor(){this.state={};this.power={};this.modulePower={};this.cables=new Map();this.modes=PORT_UNITS.map(()=> 'thru');this.modes[0]='normal';this.speakers=[true,true];this.racksOn=true;this.profile='live';this.monitoring='room';this.referenceDb=-18;this.parallel=0;this.reset(false);for(let i=1;i<=DEFAULT_PAIRS;i++)this.connectPair(i,i===DEFAULT_PAIRS?1:i+1)}
  reset(repatch=true){this.racksOn=true;this.preampDb?.fill(0);for(const rack of BANKS){for(const module of rack.modules)this.modulePower[module.id]=true;this.patchBank(rack.id)}for(const u of UNITS){this.state[u.id]=Object.fromEntries(u.params.map(p=>[p.id,p.def]));this.power[u.id]=u.id==='interface';if('power' in this.state[u.id])this.state[u.id].power=+this.power[u.id]}if(this.ctx)UNITS.forEach(u=>this.apply(u.id));if(repatch)this.patch()}
@@ -102,15 +105,21 @@ export class Engine{
     this.hrtf.push(p);
     return gate;
   });
+  // The crossover drives the model only. The physical stereo output stays full range.
   this.coneTaps=this.speakerGates.map(gate=>{
-    const bass=F('lowpass',250),mid=F('highpass',250),midTop=F('lowpass',2500);
-    gate.connect(bass);chain(gate,mid,midTop);
-    return [bass,midTop].map(band=>{
+    const pair=(type,hz)=>[F(type,hz,FOCAL.filterQ),F(type,hz,FOCAL.filterQ)];
+    const bass=pair('lowpass',FOCAL.bassToMid);
+    const mid=pair('highpass',FOCAL.bassToMid);
+    const midTop=pair('lowpass',FOCAL.midToTreble);
+    const taps=[0,1].map(()=>{
       const analysis=c.createAnalyser();
-      analysis.fftSize=1024;
-      band.connect(analysis);
-      return {analysis,wave:new Float32Array(analysis.fftSize)};
+      analysis.fftSize=2048;
+      return {analysis,wave:new Float32Array(analysis.fftSize),sampleRate:c.sampleRate};
     });
+    chain(gate,F('highpass',FOCAL.bassFloor,FOCAL.filterQ),...bass,taps[0].analysis);
+    chain(gate,...mid,...midTop,taps[1].analysis);
+    taps[1].lowerCut=mid;
+    return taps;
   });
   const split=c.createChannelSplitter(2);this.bus.connect(split);this.an=[0,1].map(ch=>{const a=c.createAnalyser();a.fftSize=1024;a.smoothingTimeConstant=.4;split.connect(a,ch);return a});
   this.hrtfConnected=true;
@@ -194,6 +203,10 @@ export class Engine{
   this.monitoring=mode;
   if(!this.physical)return;
   const c=this.ctx,at=c.currentTime,physical=mode==='physical';
+  const midFloor=mode==='focus'?FOCAL.focusFloor:FOCAL.bassToMid;
+  for(const [,mid] of this.coneTaps){
+   for(const filter of mid.lowerCut)filter.frequency.setTargetAtTime(midFloor,at,.0033);
+  }
   this.physical.gain.setTargetAtTime(physical?1:0,at,.0033);
   this.roomGain.gain.setTargetAtTime(mode==='room'?1:0,at,.0033);
   this.focusGain.gain.setTargetAtTime(mode==='focus'?1:0,at,.0033);
@@ -333,14 +346,20 @@ export class Engine{
   if(!this.node||!this.isPowered('interface')||!this.speakers[ch]||(band===0&&this.monitoring==='focus'))return 0;
   const tap=this.coneTaps?.[ch]?.[band];
   if(!tap)return 0;
-  const {analysis,wave}=tap;
+  const {analysis,wave,sampleRate}=tap;
   analysis.getFloatTimeDomainData(wave);
-  // Use signed PCM and recent energy from the same crossover band.
-  let energy=0;
-  for(let i=0;i<wave.length;i+=4)energy+=wave[i]*wave[i];
-  const rms=Math.sqrt(energy/(wave.length/4));
-  const recent=(wave.at(-1)+wave.at(-3)+wave.at(-5)+wave.at(-7))*.25;
-  return clamp(-1,recent/(.075+rms),1)*Math.min(1,rms*9);
+  // Each screen frame shows the recent excursion of the filtered time-domain
+  // waveform. Use its short envelope so carriers above the refresh rate
+  // don't alias into visible reverse motion or flicker.
+  const count=Math.min(wave.length,Math.round((sampleRate||48000)*.016));
+  let peak=0,energy=0;
+  for(let i=wave.length-count;i<wave.length;i++){
+   const x=wave[i];
+   peak=Math.max(peak,Math.abs(x));
+   energy+=x*x;
+  }
+  const excursion=.7*peak+.3*Math.sqrt(energy/count);
+  return clamp(0,(excursion-.002)*(band===0?6:5),1);
  }
  async exportWav({bits=24,sampleRate=48000}={}){
   if(!this.track)throw Error('Cargá un archivo de audio');

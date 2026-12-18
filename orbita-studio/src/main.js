@@ -881,7 +881,8 @@ R.setAnimationLoop(t=>{
  if(t-meterTime>(moving?85:55)){meterTime=t;meterDraw();updateLeds();clip.forEach((c,ch)=>{if(engine.node&&engine.isPowered('interface')&&engine.speakers[ch]&&engine.peak(engine.an?.[ch])>=1)c.until=t+450;c.paint(!engine.speakers[ch]?0:t<c.until&&engine.isPowered('interface')?2:1)});}
  for(const c of cones){
   const value=engine.coneDrive(c.ch,c.woofer?0:1);
-  const response=1-Math.exp(-frameMs/(c.woofer?14:9));
+  const attack=value>(c.motion||0);
+  const response=1-Math.exp(-frameMs/(attack?8:c.woofer?47:30));
   c.motion=T.MathUtils.lerp(c.motion||0,value,response);
   if(Math.abs(c.motion)<.0005)c.motion=0;
   c.o.position.copy(c.base).addScaledVector(c.dir,c.motion*(c.woofer?.0045:.0014));
