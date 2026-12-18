@@ -1,7 +1,7 @@
 import {UNITS,BANKS} from './units.js';
 import {PORT_UNITS,DEFAULT_PAIRS,routePorts,pair,validPort} from './routing.js';
 import {encodeWav} from './wav.js';
-import {alignReturn,createReturnProcessor,focusImpulse,legacyReturnLatency,masterReturn} from './dsp-host.js';
+import {alignReturn,createReturnProcessor,focusImpulse,legacyReturnLatency,masterReturn,measureCompressorLatency} from './dsp-host.js';
 const db=v=>10**(v/20), clamp=(a,x,b)=>Math.max(a,Math.min(x,b));
 export class Engine{
  constructor(){this.state={};this.power={};this.modulePower={};this.cables=new Map();this.modes=PORT_UNITS.map(()=> 'thru');this.modes[0]='normal';this.speakers=[true,true];this.racksOn=true;this.profile='live';this.monitoring='room';this.referenceDb=-18;this.parallel=0;this.reset(false);for(let i=1;i<=DEFAULT_PAIRS;i++)this.connectPair(i,i===DEFAULT_PAIRS?1:i+1)}
@@ -98,7 +98,10 @@ export class Engine{
   if(this.returnReady)return this.returnReady;
   this.returnReady=(async()=>{
    try{
-    const processor=await createReturnProcessor(this.ctx);
+    const [processor,compressorDelay]=await Promise.all([
+     createReturnProcessor(this.ctx),measureCompressorLatency(this.ctx.sampleRate)
+    ]);
+    this.compressorDelay=compressorDelay;
     this.returnProcessor=processor;
     this.rackReturn.connect(processor,0,0);
     this.pre.connect(processor,0,1);
@@ -134,7 +137,7 @@ export class Engine{
   if(!this.returnProcessor)return;
   const route=this.route();
   const latency=route.ok&&this.racksOn?
-   legacyReturnLatency(route.path,id=>this.activeInsert(id),this.state,this.ctx.sampleRate):null;
+   legacyReturnLatency(route.path,id=>this.activeInsert(id),this.state,this.compressorDelay):null;
   const delays=alignReturn(latency,0);
   // The dry leg remains connected at gain zero inside the kernel, so changing
   // blend or toggling inserts never leaves a stale tap attached to the output.

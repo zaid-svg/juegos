@@ -37,9 +37,11 @@ test('PX3000 aligns an impulse at sample 49 in both stereo legs and sleeps on si
 
 test('alignment treats unmeasured legacy paths as unknown',()=>{
  const state={fusion:{drive:0,density:0}};
- assert.equal(legacyReturnLatency(['pultec','fet'],()=>true,state,48000),288);
- assert.equal(legacyReturnLatency(['zener','fet'],id=>id!=='zener',state,48000),288);
- assert.equal(legacyReturnLatency(['zener','fet'],()=>true,state,48000),null);
+ assert.equal(legacyReturnLatency(['pultec','fet'],()=>true,state,288),288);
+ assert.equal(legacyReturnLatency(['zener','fet'],id=>id!=='zener',state,288),288);
+ assert.equal(legacyReturnLatency(['zener','fet'],()=>true,state,288),null);
+ assert.equal(legacyReturnLatency(['fet','limiter'],()=>true,state,1023),2046);
+ assert.equal(legacyReturnLatency(['fet'],()=>true,state,null),null);
  assert.equal(alignReturn(null,0),null);
  assert.equal(alignReturn(8192,0),null);
 });

@@ -29,16 +29,40 @@ export function alignReturn(wet,dry){
  return {wet:Math.max(dry-wet,0),dry:Math.max(wet-dry,0)};
 }
 
-export function legacyReturnLatency(path,powered,state,rate){
+export function legacyReturnLatency(path,powered,state,compressorDelay){
  let total=0;
  for(const id of path){
   if(!powered(id))continue;
   if(id==='opto'||id==='zener'||id==='api'||id==='ssl500'||
      id==='fusion'&&(state.fusion.drive||state.fusion.density))return null;
-  // Web Audio compressor's fixed 6 ms lookahead at the context's sample rate.
-  if(id==='fet'||id==='limiter')total+=Math.trunc(.006*rate);
+  if(id==='fet'||id==='limiter'){
+   if(!Number.isInteger(compressorDelay))return null;
+   total+=compressorDelay;
+  }
  }
  return total;
+}
+
+const latencyByRate=new Map();
+export function measureCompressorLatency(rate){
+ if(!latencyByRate.has(rate))latencyByRate.set(rate,(async()=>{
+  try{
+   const size=Math.max(4096,Math.ceil(rate*.012));
+   const probe=new OfflineAudioContext(1,size,rate);
+   const input=probe.createBuffer(1,size,rate);
+   const sample=24;
+   input.getChannelData(0)[sample]=.25;
+   const source=probe.createBufferSource(),compressor=probe.createDynamicsCompressor();
+   source.buffer=input;
+   compressor.ratio.value=1;
+   source.connect(compressor).connect(probe.destination);
+   source.start();
+   const data=(await probe.startRendering()).getChannelData(0);
+   const arrived=data.findIndex(value=>Math.abs(value)>.001);
+   return arrived>=sample?arrived-sample:null;
+  }catch{return null}
+ })());
+ return latencyByRate.get(rate);
 }
 
 export function masterPhases(){
