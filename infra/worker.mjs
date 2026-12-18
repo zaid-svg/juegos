@@ -2,9 +2,9 @@ const origin = "https://zathura.space";
 const base = "/juegos/privado";
 const files = new Map([
   [base + "/", "/index.html"],
-  [base + "/orbita", "/orbita.html"],
   [base + "/orbita-despieces", "/orbita-despieces.html"]
 ]);
+const formerOrbita = base + "/orbita";
 const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
 let jwks;
 
@@ -70,7 +70,7 @@ const privateHeaders = {
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
-    if (url.origin !== origin || (url.pathname !== base && !files.has(url.pathname))) {
+    if (url.origin !== origin || (url.pathname !== base && url.pathname !== formerOrbita && !files.has(url.pathname))) {
       return new Response("No encontrado", { status: 404, headers: privateHeaders });
     }
     if (!["GET", "HEAD"].includes(request.method)) {
@@ -81,6 +81,9 @@ export default {
     }
     if (url.pathname === base) {
       return new Response(null, { status: 302, headers: { ...privateHeaders, Location: base + "/" } });
+    }
+    if (url.pathname === formerOrbita) {
+      return new Response(null, { status: 302, headers: { ...privateHeaders, Location: base + "/orbita-despieces" } });
     }
     const asset = await env.ASSETS.fetch(new Request(new URL(files.get(url.pathname), origin), { method: request.method }));
     const headers = new Headers(asset.headers);

@@ -11,6 +11,7 @@ const R=new T.WebGLRenderer({antialias:true,powerPreference:'high-performance'})
 const S=new T.Scene();S.background=new T.Color(0x090a0d);const pmrem=new T.PMREMGenerator(R),env=pmrem.fromScene(new RoomEnvironment(),.04);S.environment=env.texture;S.environmentIntensity=.48;pmrem.dispose();
 const L=new T.DirectionalLight(0xffe5cd,1.65);L.position.set(-1.7,2.8,2.30);L.target.position.set(0,.95,.15);S.add(L,L.target);L.castShadow=true;L.shadow.mapSize.setScalar(Math.min(R.capabilities.maxTextureSize,innerWidth<700?1536:3072));Object.assign(L.shadow.camera,{left:-2.9,right:2.9,top:2.8,bottom:-2.8,near:.10,far:10});L.shadow.camera.updateProjectionMatrix();L.shadow.bias=-.00008;L.shadow.normalBias=.001;L.shadow.radius=2.1;let shadowDirty=true,lastShadow=-1000;const invalidateShadow=()=>{shadowDirty=true};
 const C=new T.PerspectiveCamera(58,1,.02,30),target=new T.Vector3(0,1.52,0),HOME=new T.Vector3(0,1.72,1.95),PANEL=new T.Vector3(0,Math.sin(.78),Math.cos(.78));let mode='seat',tween=null,ready=false,inspectedUnit=null;
+const SWITCH_AXIS=new T.Vector3(1,0,0);
 let contextLost=false,frameDirty=true,qualityMode='auto',resolutionScale=1,busyFrames=0;
 const requestFrame=()=>{frameDirty=true};
 R.domElement.addEventListener('webglcontextlost',event=>{
@@ -91,7 +92,7 @@ let screenMode='off',customScreen=null,screenDirty=true,exportBusy=false;functio
 const studioHint='Clic para acercarte · arrastrá el fondo para mirar · Esc para alejarte';
 const switches=new Map(), chassis=new Map();
 let patchBatches=[];
-const jacks={A:[],B:[]},faces={},knobs=new Map(),pickables=[wall],clip=[],cones=[],meters=[],ledFaces=[],cables=[];let pending=null,patchMesh=null;const laptopParts=[],rgbMaterials=new Map();let laptopVisible=false,rgbAnimated=true,rgbTime=0;
+const jacks={A:[],B:[]},faces={},knobs=new Map(),faceButtons=[],pickables=[wall],clip=[],cones=[],meters=[],ledFaces=[],cables=[];let pending=null,patchMesh=null;const laptopParts=[],rgbMaterials=new Map();let laptopVisible=false,rgbAnimated=true,rgbTime=0;
 function setLaptop(on){laptopVisible=!!on;for(const o of laptopParts)o.visible=laptopVisible;laptopShadow.visible=laptopVisible;$('laptop').setAttribute('aria-pressed',String(laptopVisible));$('laptop').textContent=laptopVisible?'Laptop · visible':'Laptop · oculta';invalidateShadow();emit('laptop',{visible:laptopVisible})}
 function setRGB(on){rgbAnimated=!!on;$('rgb').setAttribute('aria-pressed',String(rgbAnimated));$('rgb').textContent=rgbAnimated?'RGB · animado':'RGB · fijo';emit('rgb',{animated:rgbAnimated})}
 function animateRGB(t){if(!rgbAnimated||t-rgbTime<45)return;rgbTime=t;for(const [m,i] of rgbMaterials){const hue=(t/8500+i*.16)%1;m.emissive.setHSL(hue,.92,.43);m.color.setHSL(hue,.75,.14)}}
@@ -109,19 +110,11 @@ const hdMaps=new WeakMap();
 function sharpenMap(old){if(!old?.image)return old;if(hdMaps.has(old))return hdMaps.get(old);try{const im=old.image,w=im.width,h=im.height;if(!w||!h)return old;const original=document.createElement('canvas');original.width=w;original.height=h;const g=original.getContext('2d',{willReadFrequently:true});g.drawImage(im,0,0,w,h);const frame=g.getImageData(0,0,w,h),pixels=frame.data,src=new Uint8ClampedArray(pixels);const lum=i=>src[i]*.2126+src[i+1]*.7152+src[i+2]*.0722;for(let y=1;y<h-1;y++)for(let x=1;x<w-1;x++){const i=(y*w+x)*4;if(src[i+3]<250)continue;const l=lum(i),near=(lum(i-4)+lum(i+4)+lum(i-w*4)+lum(i+w*4))*.25;const d=l-near;const v=Math.max(-16,Math.min(16,d*(Math.abs(d)<1.7?.12:.82)));for(let k=0;k<3;k++)pixels[i+k]=src[i+k]+v;}g.putImageData(frame,0,0);const scale=Math.min(w>=1450?1.5:2,Math.min(R.capabilities.maxTextureSize,4096)/Math.max(w,h));const {c,g:dst,tex}=textureCanvas(Math.max(w,Math.round(w*scale)),Math.max(h,Math.round(h*scale)));dst.drawImage(original,0,0,c.width,c.height);transferUV(tex,old);tex.name=(old.name||'Hardware')+' | HD source-preserving';hdMaps.set(old,tex);return tex}catch(e){console.warn('HD texture fallback',e);tuneTexture(old);return old}}
 
 function clipLED(o,ch){const old=o.material.map;if(!old?.image)return;const im=old.image,{c,g,tex}=textureCanvas(im.width,im.height);g.drawImage(im,0,0);transferUV(tex,old);const x=Math.round(.727*c.width),y=Math.round(.452*c.height),r=Math.max(2,Math.round(c.width*.004));const original=g.getImageData(x-r,y-r,r*2+1,r*2+1);o.material=o.material.clone();o.material.map=tex;clip[ch]={until:0,last:-1,paint(v){if(v===this.last)return;this.last=v;g.putImageData(original,x-r,y-r);if(v!==1){const a=g.getImageData(x-r,y-r,r*2+1,r*2+1);for(let i=0;i<a.data.length;i+=4){const R=a.data[i],G=a.data[i+1],B=a.data[i+2];if(G>R*1.06&&G>B*1.06){a.data[i]=v===2?Math.min(255,G*1.45):R*.45;a.data[i+1]=v===2?G*.13:G*.28;a.data[i+2]=B*.35}}g.putImageData(a,x-r,y-r)}tex.needsUpdate=true}}}
-const METER_SPEC=[['fet',.67,.23,.83,.58,'vu'],['opto',.755,.12,.946,.44,'vu'],['zener',.215,.088,.33,.52,'gr']];
-function meterSetup(){for(const [id,x,y,r,b,type] of METER_SPEC){const f=faces[id];if(!f)continue;const im=new Image();im.onload=()=>{const w=(f.box.max.x-f.box.min.x)*(r-x),h=(f.box.max.y-f.box.min.y)/Math.sin(.78)*(b-y);const {c,g,tex}=textureCanvas(384,Math.max(54,Math.round(384*h/w)));const mesh=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:tex,toneMapped:false}));mesh.position.copy(facePoint(f,(x+r)/2,(y+b)/2,.003));mesh.rotation.x=-.78;S.add(mesh);g.drawImage(im,0,0,c.width,c.height);if(!engine.isPowered(id)){g.fillStyle='rgba(5,7,10,.67)';g.fillRect(0,0,c.width,c.height)}tex.needsUpdate=true;requestFrame();meters.push({id,type,im,c,g,tex,level:0,last:-1})};im.src=asset('assets/meters/'+id+'.webp')}}
+function meterSetup(){for(const [id,f] of Object.entries(faces)){for(const [file,x,y,r,b,type] of f.hardware?.meters||[]){const im=new Image();im.onload=()=>{const w=(f.box.max.x-f.box.min.x)*(r-x),h=(f.box.max.y-f.box.min.y)/Math.sin(.78)*(b-y);const {c,g,tex}=textureCanvas(288,Math.max(54,Math.round(288*h/w)));const mesh=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({map:tex,toneMapped:false}));mesh.position.copy(facePoint(f,(x+r)/2,(y+b)/2,.003));mesh.rotation.x=-.78;S.add(mesh);g.drawImage(im,0,0,c.width,c.height);if(!engine.isPowered(id)){g.fillStyle='rgba(5,7,10,.67)';g.fillRect(0,0,c.width,c.height)}tex.needsUpdate=true;requestFrame();meters.push({id,file,type,im,c,g,tex,level:0,last:-1})};im.src=asset('assets/meters/'+file+'.webp')}}}
 function meterDraw(){const signal=engine.node&&engine.route().ok;for(const m of meters){const on=engine.isPowered(m.id)&&signal,fx=engine.fx?.[m.id],a=m.id==='opto'&&engine.state.opto.meter===0?engine.inputTap?.opto:engine.tap?.[m.id],pk=on&&!(m.id==='fet'&&engine.state.fet.meter===3)?engine.peak(a):0,gr=m.type==='gr'||m.id==='opto'&&engine.state.opto.meter===1||m.id==='fet'&&engine.state.fet.meter===0;const v=gr?(on?Math.min(1,Math.max(0,-(fx?.n.comp?.reduction||0)/20)):0):Math.max(0,Math.min(1,(20*Math.log10(pk+1e-8)+30)/30));m.level+=(v-m.level)*.32;const q=Math.round(m.level*60),powered=!!engine.isPowered(m.id),key=q+':'+powered;if(key===m.last)continue;m.last=key;let {c,g,im,tex}=m;const w=c.width,h=c.height;g.drawImage(im,0,0,w,h);
  {const cx=w*(m.id==='fet'?.41:m.id==='opto'?.56:.5),cy=h*.98,angle=-.67+m.level*1.32,radius=h*.78;g.strokeStyle=m.type==='gr'?'#e8bd81':'#261b17';g.lineWidth=Math.max(1,w*.005);g.beginPath();g.moveTo(cx,cy);g.lineTo(cx+Math.sin(angle)*radius,cy-Math.cos(angle)*radius);g.stroke()}if(!powered){g.fillStyle='rgba(5,7,10,.67)';g.fillRect(0,0,w,h)}tex.needsUpdate=true}}
 // Reuse photograph's real UVs, so meters stay fixed on the recessed front panel.
-const POWER_LAMPS={
- pultec:[[.808,.50,.026,.085]],
- opto:[[.809,.70,.028,.085]],
- api:[[.881,.45,.018,.045],[.881,.515,.018,.045],[.881,.585,.024,.065],[.675,.75,.023,.055,7],[.755,.44,.012,.04,8],[.755,.52,.012,.04,8],[.755,.60,.012,.04,8]],
- ssl500:[[.875,.44,.018,.04],[.875,.505,.018,.04],[.875,.57,.024,.06],[.128,.86,.035,.078,1],[.684,.58,.025,.05,7],[.764,.85,.018,.045,8]],
- zener:[]
-};
-function initLeds(id,o){const spec=LED_SPECS[id],lampSpec=POWER_LAMPS[id],map=o.material.map;if((!spec&&!lampSpec)||!map?.image)return;const im=map.image,{c,g,tex}=textureCanvas(im.width,im.height);g.drawImage(im,0,0,c.width,c.height);transferUV(tex,map);const sx=c.width/(spec?.size[0]||im.width),sy=c.height/(spec?.size[1]||im.height);o.material=o.material.clone();o.material.map=tex;
+function initLeds(id,o){const spec=LED_SPECS[id],lampSpec=o.userData.hardware?.lamps,map=o.material.map;if((!spec&&!lampSpec?.length)||!map?.image)return;const im=map.image,{c,g,tex}=textureCanvas(im.width,im.height);g.drawImage(im,0,0,c.width,c.height);transferUV(tex,map);const sx=c.width/(spec?.size[0]||im.width),sy=c.height/(spec?.size[1]||im.height);o.material=o.material.clone();o.material.map=tex;
  const banks=(spec?.banks||[]).map(b=>({...b,last:-1}));
  const lamps=(lampSpec||[]).map(([u,v,rx,ry,module])=>{const x=Math.max(0,Math.floor((u-rx)*c.width)),y=Math.max(0,Math.floor((v-ry)*c.height)),w=Math.min(c.width-x,Math.ceil(2*rx*c.width)),h=Math.min(c.height-y,Math.ceil(2*ry*c.height));const original=g.getImageData(x,y,w,h);const off=g.getImageData(x,y,w,h);for(let yy=0;yy<h;yy++)for(let xx=0;xx<w;xx++){const i=(yy*w+xx)*4,d=Math.hypot((xx-w/2)/(w/2),(yy-h/2)/(h/2)),a=Math.max(0,Math.min(1,(1-d)*3));const k=1-.78*a;for(let c=0;c<3;c++)off.data[i+c]*=k}return{x,y,original,off,module,lastPower:null}});
  ledFaces.push({id,c,g,tex,banks,lamps,sx,sy});}
@@ -165,14 +158,44 @@ function setup({scene}){
  for(const o of nodes){if(handled.has(o))continue;const n=orig(o);
   const j=n.match(/^PX3000 ([AB]) (\d\d)\s*$/);
   const k=n.match(/control (\d+) single relief$/);
+  if(n.includes(' solid steel chassis')){
+   chassis.set(n,o);
+   const unit=UNITS.find(u=>n.startsWith(u.model));
+   for(const part of meshParts(o)){
+    if(unit){part.userData.unit=unit.id;pickables.push(part)}
+    handled.add(part);
+   }
+   continue;
+  }
   if(j){jacks[j[1]][+j[2]-1]=center(o);for(const part of meshParts(o)){part.userData.jack=[j[1],+j[2]];pickables.push(part);handled.add(part)}continue}
-  if(k){const u=UNITS.find(u=>n.startsWith(u.model)),p=u?.params[+k[1]];if(u&&p){const binding={u,p,q:o.quaternion.clone()};o.userData.knob=binding;knobs.set(u.id+':'+p.id,o);for(const part of meshParts(o)){part.userData.unit=u.id;part.userData.knob=binding;pickables.push(part);handled.add(part)}continue}}
+  if(k){
+   const u=UNITS.find(u=>n.startsWith(u.model)),p=u?.params[+k[1]];
+   if(u&&p){
+    if(o.userData.hiddenByHardware){
+     for(const part of meshParts(o)){part.visible=false;part.castShadow=false;handled.add(part)}
+     continue;
+    }
+    const rebuilt=!!o.userData.teardownControl;
+    const binding={u,p,q:o.quaternion.clone(),rebuilt};
+    o.userData.knob=binding;
+    knobs.set(u.id+':'+p.id,o);
+    for(const part of meshParts(o)){
+     if(rebuilt){part.castShadow=false;part.receiveShadow=false}
+     part.userData.unit=u.id;
+     part.userData.knob=binding;
+     pickables.push(part);
+     handled.add(part);
+    }
+    updateKnob(u.id,p,engine.state[u.id][p.id]);
+    continue;
+   }
+  }
   if(!o.isMesh)continue;
   // Independent physical surfaces for moving cones and rings, UV image unchanged.
   if(/^Focal (Woofer|Midrange|Tweeter)/.test(n)&&o.material?.isMeshStandardMaterial){o.material=o.material.clone();o.material.bumpMap=/moving cone/.test(n)?room.coneDetail:room.baffleDetail;o.material.bumpScale=/moving cone/.test(n)?.00063:.00032;o.material.roughness=/moving cone/.test(n)?.74:/Tweeter/.test(n)?.39:.50;o.material.metalness=/Tweeter/.test(n)?.16:.025;o.material.needsUpdate=true;}
   if(/^Focal burgundy veneer/.test(n)&&o.material?.isMeshStandardMaterial){const old=o.material;const mat=new T.MeshPhysicalMaterial({color:old.color.clone(),metalness:.12,roughness:.22,clearcoat:1,clearcoatRoughness:.13,envMapIntensity:1.25});mat.name=old.name+' HD lacquer';o.material=mat;}
   if(n.startsWith('OS2 SM optical')){o.visible=false;o.castShadow=false;continue}
-  if(n.includes(' solid steel chassis')||n==='Behringer PX3000 chassis')chassis.set(n,o);
+  if(n==='Behringer PX3000 chassis')chassis.set(n,o);
   if(n.startsWith('Optional laptop')){laptopParts.push(o);o.visible=laptopVisible}
   if(n.startsWith('Lounge sofa')){o.userData.sofa=true;pickables.push(o);if(o.material?.name?.includes('upholstery')||o.material?.name?.includes('cushion charcoal')){o.material.bumpMap=room.fabricHeight;o.material.bumpScale=.004;o.material.needsUpdate=true}}
   for(const m of Array.isArray(o.material)?o.material:[o.material]){const zone=m?.name?.match(/^Mechanical RGB zone (\d)/);if(m?.emissive&&(zone||m.name.startsWith('Gaming RGB')))rgbMaterials.set(m,zone?+zone[1]:m.name.includes('violet')?4:2)}
@@ -180,16 +203,33 @@ function setup({scene}){
   const foc=n.match(/Focal (Woofer|Midrange) moving cone\s*(-?1)/);if(foc)cones.push({o,base:o.position.clone(),dir:new T.Vector3(0,0,1).applyQuaternion(o.quaternion),ch:foc[2]==='-1'?0:1,woofer:foc[1]==='Woofer'});
   if(n==='Focal actual baffle -1'||n==='Focal actual baffle 1')clipLED(o,n.endsWith('-1')?0:1);
   if(n.startsWith('PX3000 brushed')){patchMesh=o;pickables.push(o)}
-  for(const u of UNITS){if(!n.startsWith(u.model))continue;o.userData.unit=u.id;if(/faceplate|chassis|control/.test(n))pickables.push(o);if(n.includes('original faceplate')){o.material.roughness=.39;o.material.metalness=.12;faces[u.id]={box:new T.Box3().setFromObject(o)};initLeds(u.id,o)}}
+  for(const u of UNITS){if(!n.startsWith(u.model))continue;o.userData.unit=u.id;if(/faceplate|chassis|control/.test(n))pickables.push(o);if(n.includes('original faceplate')){faces[u.id]={box:new T.Box3().setFromObject(o),hardware:o.userData.hardware};initLeds(u.id,o)}}
  }
  room.door.traverse(o=>{if(o.isMesh)pickables.push(o)});S.traverse(o=>{if(o.userData.light)pickables.push(o)});
  batchStaticHardware(pickables.filter(part=>part.userData.jack));
+ batchRotaryControls();
  mountSwitches();
  mountRearWiring();
  setLaptop(laptopVisible);setRGB(rgbAnimated);meterSetup();updateLeds();buttonSetup();drawCables();createPatchLabels();invalidateShadow();updateSwitches();ready=true;$('load').remove();status(studioHint);screenPaint();
 }
 const loader=new GLTFLoader();if(globalThis.ORBITA_MODEL){loader.parse(Uint8Array.from(atob(globalThis.ORBITA_MODEL),s=>s.charCodeAt(0)).buffer,'',setup,e=>{$('load').textContent='Error del modelo: '+e.message})}else loader.load(asset('assets/studio.glb'),setup,undefined,e=>{$('load').textContent='Error del modelo: '+e.message});
-function buttonSetup(){const list=[['fet','ratio',.628,[.19,.40,.59,.77],[20,12,8,4]],['fet','meter',.88,[.19,.40,.59,.77],[0,1,2,3]],['opto','power',.81,[.70],[null]]];for(const [id,param,x,ys,values] of list){const f=faces[id];if(!f)continue;const u=UNITS.find(u=>u.id===id),p=u.params.find(p=>p.id===param);ys.forEach((y,i)=>{const m=new T.Mesh(new T.PlaneGeometry(.019,.019),new T.MeshBasicMaterial({transparent:true,opacity:0,depthWrite:false}));m.position.copy(facePoint(f,x,y,.006));m.rotation.x=-.78;m.userData.button={u,p,value:values[i]};m.userData.unit=id;S.add(m);pickables.push(m)})}}
+function buttonSetup(){
+ const u=UNITS.find(unit=>unit.id==='fet'),f=faces.fet;
+ for(const [param,x,y,value] of f?.hardware?.buttons||[]){
+  const p=u.params.find(paramInfo=>paramInfo.id===param);
+  const m=new T.Mesh(new T.BoxGeometry(.012,.016,.005),switchCap);
+  m.position.copy(facePoint(f,x,y,.003));
+  m.rotation.x=-.78;m.userData.button={u,p,value};m.userData.unit=u.id;
+  faceButtons.push({m,param,value,rest:m.position.clone()});
+  S.add(m);pickables.push(m);
+ }
+ updateFaceButtons();
+}
+function updateFaceButtons(){
+ for(const {m,param,value,rest} of faceButtons){
+  m.position.copy(rest).addScaledVector(PANEL,engine.state.fet[param]===value?-.0025:0);
+ }
+}
 // Draw fixed socket and fastener geometry once per material. Keep original
 // socket meshes on the raycaster's layer with their port IDs and world matrices.
 function batchStaticHardware(parts){
@@ -226,14 +266,51 @@ function batchStaticHardware(parts){
  }
  return batches;
 }
+function batchRotaryControls(){
+ const groups=new Map();
+ for(const control of knobs.values()){
+  if(!control.userData.teardownControl||!control.isMesh)continue;
+  if(!groups.has(control.geometry))groups.set(control.geometry,[]);
+  groups.get(control.geometry).push(control);
+ }
+ for(const controls of groups.values()){
+  if(controls.length<2)continue;
+  const {geometry,material}=controls[0];
+  const batch=new T.InstancedMesh(geometry,material,controls.length);
+  batch.instanceMatrix.setUsage(T.DynamicDrawUsage);
+  controls.forEach((control,index)=>{
+   control.layers.set(1);
+   control.updateWorldMatrix(true,false);
+   batch.setMatrixAt(index,control.matrixWorld);
+   control.userData.instance={batch,index};
+  });
+  batch.computeBoundingSphere();
+  // Leave clearance for asymmetric selectors throughout their full rotation.
+  batch.boundingSphere.radius+=.025;
+  S.add(batch);
+ }
+}
 function updateKnob(uid,p,v){
  const o=knobs.get(uid+':'+p.id);
  if(!o)return;
- const position=value=>p.steps?p.steps.indexOf(value)/(p.steps.length-1):(value-p.min)/(p.max-p.min);
- const turn=(position(v)-position(p.def))*(p.type==='switch'?.66:Math.PI*1.5)*(p.reverse?-1:1);
- const axis=p.type==='switch'?new T.Vector3(1,0,0):PANEL;
- o.quaternion.setFromAxisAngle(axis,-turn).multiply(o.userData.knob.q);
+ const {q,rebuilt}=o.userData.knob;
+ const position=controlPosition(p,v);
+ const tilt=p.type==='switch';
+ const zero=rebuilt&&!tilt?.5:controlPosition(p,p.def);
+ const turn=(position-zero)*(tilt?.66:Math.PI*1.5)*(p.reverse?-1:1);
+ o.quaternion.setFromAxisAngle(tilt?SWITCH_AXIS:PANEL,-turn).multiply(q);
+ const instance=o.userData.instance;
+ if(instance){
+  o.updateWorldMatrix(true,false);
+  instance.batch.setMatrixAt(instance.index,o.matrixWorld);
+  instance.batch.instanceMatrix.needsUpdate=true;
+ }
  requestFrame();
+}
+function controlPosition(p,value){
+ if(!p.steps)return (value-p.min)/(p.max-p.min);
+ const closest=p.steps.reduce((a,b)=>Math.abs(b-value)<Math.abs(a-value)?b:a);
+ return p.steps.indexOf(closest)/(p.steps.length-1);
 }
 function set(uid,pid,v){
  const u=UNITS.find(u=>u.id===uid),p=u?.params.find(p=>p.id===pid);
@@ -246,6 +323,7 @@ function set(uid,pid,v){
  }
  engine.set(uid,pid,v);
  updateKnob(uid,p,v);
+ if(uid==='fet'&&(pid==='ratio'||pid==='meter')){updateFaceButtons();requestFrame()}
  if(pid==='power')updateSwitches();
  emit('param',{unit:uid,param:pid,value:v});
 }
@@ -261,6 +339,8 @@ function updateSwitches(){
   b.light.color.setHex(on?b.onColor:0x242327);
   b.rocker.rotation.x=selected?-.14:.14;
  }
+ updateLeds();
+ meterDraw();
  invalidateShadow();
 }
 function power(uid,on=!engine.power[uid]){
@@ -300,6 +380,7 @@ function toggleSwitch(id){
 function reset(){
  engine.reset();
  for(const u of UNITS)for(const p of u.params)updateKnob(u.id,p,engine.state[u.id][p.id]);
+ updateFaceButtons();
  updateSwitches();
  status('Parámetros restablecidos');
  emit('reset',{});
@@ -324,37 +405,41 @@ function powerTarget(id,width,height){
  pickables.push(hit);
  return hit;
 }
-function mountSwitch(id,at,tilt,width,onColor,module=null){
+function mountSwitch(id,at,tilt,width,onColor,module=null,faceHeight=null){
  const base=new T.Group();
  base.position.copy(at);
  base.rotation.x=tilt;
- const height=module?.height||.013;
+ const height=faceHeight||module?.height||.013;
  const bezel=new T.Mesh(new T.BoxGeometry(width,height,.004),switchBody);
  const rocker=new T.Mesh(new T.BoxGeometry(width*.77,height*.69,.004),switchCap);
  rocker.position.z=.0028;
  const light=new T.MeshStandardMaterial({emissive:onColor,roughness:.33});
  const lens=new T.Mesh(new T.BoxGeometry(width*.22,.0015,.001),light);
  lens.position.set(0,height*.20,.0022);
- rocker.add(lens);
- const hit=powerTarget(id,module?.hitWidth||Math.max(.025,width+.012),module?.hitHeight||.023);
+ const rockerPhoto=faces[id]?.hardware?.powerFace;
+ if(rockerPhoto){
+  const im=new Image();
+  im.onload=()=>{
+   const {c,g,tex}=textureCanvas(im.width,im.height);
+   g.drawImage(im,0,0,c.width,c.height);tex.needsUpdate=true;
+   const face=new T.Mesh(new T.PlaneGeometry(width,height),new T.MeshStandardMaterial({map:tex,roughness:.58}));
+   face.position.z=.0023;
+   rocker.add(face);requestFrame();
+  };
+  im.src=asset('assets/meters/'+rockerPhoto+'.webp');
+ }else rocker.add(lens);
+ const hit=powerTarget(id,module?.hitWidth||Math.max(.018,width+.006),module?.hitHeight||Math.max(.017,height+.004));
  hit.position.z=.006;
  base.add(bezel,rocker,hit);
  S.add(base);
  switches.set(id,{rocker,light,onColor,module});
 }
 function mountSwitches(){
- for(const [id,x,y,w] of [
-  ['interface',.916,.53,.013],['fusion',.962,.74,.013],['fet',.962,.77,.013],
-  ['zener',.963,.79,.013],['api',.946,.79,.013],['ssl500',.947,.79,.013]
- ]){
-  if(faces[id])mountSwitch(id,facePoint(faces[id],x,y,.002),-.78,w,0xbc8b44);
- }
- const pultec=knobs.get('pultec:power');
- if(pultec){
-  const hit=powerTarget('pultec',.034,.021);
-  pultec.getWorldPosition(hit.position).addScaledVector(PANEL,.014);
-  hit.rotation.x=-.78;
-  S.add(hit);
+ for(const [id,face] of Object.entries(faces)){
+  if(!face.hardware?.power)continue;
+  const [x,y,width]=face.hardware.power;
+  mountSwitch(id,facePoint(face,x,y,.002),-.78,width*(face.box.max.x-face.box.min.x),
+   0xbc8b44,null,id==='opto'?.043:null);
  }
  for(const rack of BANKS){
   const face=faces[rack.id];
@@ -365,7 +450,8 @@ function mountSwitches(){
     .filter(Number.isFinite);
    if(!positions.length)continue;
    const center=(Math.min(...positions)+Math.max(...positions))*.5;
-   const x=(center-face.box.min.x)/(face.box.max.x-face.box.min.x);
+   const x=face.hardware?.moduleSwitches?.[Number(module.id.split(':')[1])-1]??
+    (center-face.box.min.x)/(face.box.max.x-face.box.min.x);
    const at=facePoint(face,x,.964,.003);
    mountSwitch(module.id,at,-.78,.014,0x8ba95c,
     {...module,rack:rack.id,height:.009,hitWidth:.032,hitHeight:.017});
@@ -394,9 +480,12 @@ function mountRearWiring(){
  for(const hardware of chassis.values()){
   const anchor=hardware.getWorldPosition(new T.Vector3());
   const sign=Math.sign(anchor.x), offset=i++*.012;
-  const plug=[anchor.x-sign*(.21-offset),anchor.y-.023,anchor.z-.041];
+  const rear=hardware.userData.rearDepth;
+  const plug=rear?hardware.localToWorld(new T.Vector3(-sign*(.21-offset),0,-rear-.008)).toArray():
+    [anchor.x-sign*(.21-offset),anchor.y-.023,anchor.z-.041];
   const socket=new T.Mesh(connector,collarMat);
   socket.position.copy(vec(plug));
+  if(rear)socket.quaternion.copy(hardware.getWorldQuaternion(new T.Quaternion()));
   S.add(socket);
   const end=ends[sign>0?1:0];
   cable([plug,[plug[0],plug[1]-.028,plug[2]-.045],
@@ -479,7 +568,7 @@ R.domElement.addEventListener('pointermove',e=>{
   const {p}=drag;
   const delta=(drag.y-e.clientY+e.clientX-drag.x)*(p.reverse?-1:1)/(e.shiftKey?720:180);
   const v=p.steps
-   ?p.steps[T.MathUtils.clamp(p.steps.indexOf(drag.v)+Math.round(delta*(p.steps.length-1)),0,p.steps.length-1)]
+   ?p.steps[T.MathUtils.clamp(Math.round((controlPosition(p,drag.v)+delta)*(p.steps.length-1)),0,p.steps.length-1)]
    :drag.v+delta*(p.max-p.min);
   queued={...drag,v};
   return;
@@ -573,7 +662,7 @@ R.setAnimationLoop(t=>{
  if(t-lastRender<frameInterval)return;
  const moving=!!(tween||drag||look&&look!==down);
  const recover=!moving&&resolutionScale<1&&qualityMode==='auto'&&t-lastMotion>750;
- if(!recover&&!moving&&!frameDirty&&!shadowDirty&&!screenDirty&&!engine.node&&!(rgbAnimated&&t-rgbTime>=50)&&!clip.some(c=>c.last===2))return;
+ if(!recover&&!moving&&!frameDirty&&!shadowDirty&&!screenDirty&&!engine.node&&!(rgbAnimated&&t-rgbTime>=50)&&!clip.some(c=>c.last===2)&&!cones.some(c=>c.motion))return;
  if(qualityMode==='auto'&&moving&&lastRender>0&&t-lastRender<350){
   const dt=t-lastRender;
   busyFrames=dt>Math.max(12,refresh*1.55)?busyFrames+1:Math.max(0,busyFrames-1);
@@ -586,13 +675,17 @@ R.setAnimationLoop(t=>{
   resolutionScale=1;busyFrames=0;setRenderResolution();
  }
  if(moving)lastMotion=t;
+ const frameMs=Math.max(0,Math.min(50,t-lastRender));
  lastRender=t;
  frameDirty=false;
  if(tween){let k=Math.min(1,(performance.now()-tween.t)/tween.ms),s=k*k*(3-2*k);C.position.lerpVectors(tween.a,tween.pos,s);target.lerpVectors(tween.b,tween.look,s);C.fov=T.MathUtils.lerp(tween.f,tween.fov,s);C.updateProjectionMatrix();if(k===1){const done=tween.done;tween=null;done(true)}}if(C.position.distanceToSquared(target)>1e-7)C.lookAt(target);animateRGB(t);if(queued){const d=queued;queued=null;activateControl(d.u,d.p,d.v)}
  if(t-meterTime>(moving?85:55)){meterTime=t;meterDraw();updateLeds();clip.forEach((c,ch)=>{if(engine.node&&engine.isPowered('interface')&&engine.speakers[ch]&&engine.peak(engine.an?.[ch])>=1)c.until=t+450;c.paint(!engine.speakers[ch]?0:t<c.until&&engine.isPowered('interface')?2:1)});}
  for(const c of cones){
   const value=engine.coneDrive(c.ch,c.woofer?0:1);
-  c.o.position.copy(c.base).addScaledVector(c.dir,value*(c.woofer?.0045:.0014));
+  const response=1-Math.exp(-frameMs/(c.woofer?14:9));
+  c.motion=T.MathUtils.lerp(c.motion||0,value,response);
+  if(Math.abs(c.motion)<.0005)c.motion=0;
+  c.o.position.copy(c.base).addScaledVector(c.dir,c.motion*(c.woofer?.0045:.0014));
  }
  if(t-audioTime>33){audioTime=t;updateListening()}
  if(screenDirty||screenMode==='game'&&t-meterTime<2)screenPaint();if(shadowDirty&&t-lastShadow>70){R.shadowMap.needsUpdate=true;shadowDirty=false;lastShadow=t}R.render(S,C)});

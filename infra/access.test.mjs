@@ -49,13 +49,14 @@ test("only the configured route and a valid Access identity may reach private as
     assert.equal((await call("/juegos/", valid)).status, 404);
     assert.equal(requests.length, 0);
     assert.equal((await call(base, valid)).headers.get("location"), base + "/");
-    const result = await call(base + "/orbita", valid);
-    assert.equal(await result.text(), "contenido privado");
-    assert.match(result.headers.get("cache-control"), /no-store/);
+    const former = await call(base + "/orbita", valid);
+    assert.equal(former.status, 302);
+    assert.equal(former.headers.get("location"), base + "/orbita-despieces");
     const preview = await call(base + "/orbita-despieces", valid);
     assert.equal(preview.status, 200);
     assert.match(preview.headers.get("cache-control"), /no-store/);
-    assert.deepEqual(requests, ["/orbita.html", "/orbita-despieces.html"]);
+    assert.equal(await preview.text(), "contenido privado");
+    assert.deepEqual(requests, ["/orbita-despieces.html"]);
   } finally {
     globalThis.fetch = originalFetch;
   }

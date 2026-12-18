@@ -13,7 +13,7 @@ test('GLB 24 inputs and 24 outputs, independent controls, no external rack',()=>
 import {UNITS} from '../src/units.js';
 import {LED_SPECS,ledCount} from '../src/meters.js';
 test('all physical knob IDs map to declared controls',()=>{const b=readFileSync(new URL('../assets/studio.glb',import.meta.url)),j=JSON.parse(b.toString('utf8',20,20+b.readUInt32LE(12)));for(const node of j.nodes){const m=node.name.match(/control (\d+) single relief/);if(!m)continue;const u=UNITS.find(u=>node.name.startsWith(u.model));assert.ok(u?.params[+m[1]],node.name)}assert.equal(UNITS.some(u=>u.id==='api2'),false)});
-test('signal LED silence, dB threshold, peak and all original banks',()=>{for(const n of [5,10,15]){assert.equal(ledCount(0,n),0);assert.equal(ledCount(1,n),n);assert.ok(ledCount(.2,n)<ledCount(.7,n))}assert.equal(LED_SPECS.interface.banks.length,10);assert.equal(LED_SPECS.fusion.banks.length,2)});
+test('signal LED silence, dB threshold and banks aligned to the new fronts',()=>{for(const n of [5,10,15]){assert.equal(ledCount(0,n),0);assert.equal(ledCount(1,n),n);assert.ok(ledCount(.2,n)<ledCount(.7,n))}assert.equal(LED_SPECS.interface.banks.length,5);assert.equal(LED_SPECS.fusion.banks.length,2)});
 test('DSP graph applies gains, channel modes and side filters, reconnects meter taps',()=>{class Param{constructor(){this.value=0}setTargetAtTime(v){this.value=v}setValueAtTime(v){this.value=v}cancelScheduledValues(){}}class Node{constructor(){this.connections=[];for(const k of ['gain','frequency','Q','threshold','ratio','attack','release','knee','pan'])this[k]=new Param();this.reduction=0}connect(n){this.connections.push(n);return n}disconnect(){this.connections=[]}}const context={currentTime:0,destination:new Node(),createGain:()=>new Node(),createBiquadFilter:()=>new Node(),createDynamicsCompressor:()=>new Node(),createWaveShaper:()=>new Node(),createStereoPanner:()=>new Node(),createChannelSplitter:()=>new Node(),createChannelMerger:()=>new Node()};const e=new Engine();e.init(context,true);e.setRackPower(true);e.set('zener','link',0);e.set('zener','inL',6);e.set('zener','inR',-6);assert.ok(e.fx.zener.n.dual[0].g.gain.value>1);assert.ok(e.fx.zener.n.dual[1].g.gain.value<1);assert.equal(e.fx.zener.n.unlinked.gain.value,1);e.set('opto','sidechain',130);assert.equal(e.fx.opto.n.hp.frequency.value,130);e.set('fet','ratio',12);assert.equal(e.fx.fet.n.comp.ratio.value,12);e.set('opto','power',0);assert.ok(!e.fx.fet.o.connections.includes(e.fx.opto.i));e.set('api','c11',.8);assert.ok(e.fx.api.n.c11.curve);e.set('ssl500','c44',6);assert.ok(e.fx.ssl500.n.c44.gain.value>1)});
 
 test('physical finishes: API separated photographic pivots, 48 multi-material sockets and PBR desk',()=>{const b=readFileSync(new URL('../assets/studio.glb',import.meta.url)),j=JSON.parse(b.toString('utf8',20,20+b.readUInt32LE(12)));const caps=j.nodes.filter(n=>/^(API Lunchbox 500 Series|SSL 500 Series) control \d+ single relief$/.test(n.name));assert.equal(caps.length,90);assert.ok(caps.every(n=>j.meshes[n.mesh].primitives.length===1&&n.extras?.photographicControl));const sockets=j.nodes.filter(n=>/^PX3000 [AB] \d{2}$/.test(n.name));assert.equal(sockets.length,48);assert.ok(sockets.every(n=>j.meshes[n.mesh].primitives.length===3));for(const name of ['PX3000 satin brushed aluminum','Desk graphite fine powder coat','Desk pearl satin enamel'])assert.ok(j.materials.find(m=>m.name===name)?.normalTexture);assert.ok(j.nodes.some(n=>n.name==='A row')&&j.nodes.some(n=>n.name==='B row'))});
@@ -79,7 +79,32 @@ test('all rotary controls carry separate photographic geometry and a cleaned fix
  for(const node of controls){
   const [primitive]=model.meshes[node.mesh].primitives;
   assert.ok(primitive.attributes.TEXCOORD_0!==undefined&&primitive.attributes.NORMAL!==undefined);
-  assert.match(model.materials[primitive.material].name,/perillas fotográficas/);
+  const material=model.materials[primitive.material];
+  assert.ok(material.pbrMetallicRoughness.baseColorTexture);
+  assert.match(material.name,node.extras.teardownControl?/^ÓRBITA · /:/perillas fotográficas/);
  }
- assert.equal(model.images.filter(image=>image.name?.endsWith('placa limpia')).length,8);
+ assert.equal(model.images.filter(image=>image.name?.endsWith('frontal del despiece')).length,8);
+});
+
+test('the two racks preserve their original positions with shared physical meshes',()=>{
+ const file=readFileSync(new URL('../assets/studio.glb',import.meta.url));
+ const model=JSON.parse(file.toString('utf8',20,20+file.readUInt32LE(12)));
+ const controls=model.nodes.filter(node=>node.extras?.teardownControl);
+ assert.equal(controls.length,140);
+ assert.equal(controls.filter(node=>/500 Series control/.test(node.name)).length,90);
+ assert.ok(new Set(controls.map(node=>node.mesh)).size<controls.length/4);
+ for(const node of controls){
+  assert.ok(node.scale.every(value=>value>0));
+  assert.ok(node.translation.every(Number.isFinite));
+ }
+});
+
+test('Pultec frequency detents and 1176 direction match the hardware controls',()=>{
+ const eq=UNITS.find(unit=>unit.id==='pultec');
+ const steps=id=>eq.params.find(p=>p.id===id).steps;
+ assert.deepEqual(steps('cps'),[20,30,60,100]);
+ assert.deepEqual(steps('kcs'),[3000,4000,5000,8000,10000,12000,16000]);
+ assert.deepEqual(steps('attenFreq'),[5000,10000,20000]);
+ const fet=UNITS.find(unit=>unit.id==='fet');
+ assert.ok(fet.params.find(p=>p.id==='release').reverse);
 });
