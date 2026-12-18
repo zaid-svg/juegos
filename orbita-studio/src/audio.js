@@ -45,7 +45,7 @@ export class Engine{
   n.g.disconnect();const hp=F('highpass',20),lp=F('lowpass',20);chain(n.g,hp,n.comp);chain(n.g,lp,n.og);n.hp=hp;n.lp=lp;
  }
  if(u.id==='fusion'){
- const filtered=G(),full=G();n.g.disconnect();chain(n.g,n.hp,filtered,n.sh);chain(n.g,full,n.sh);n.hpWet=filtered;n.hpDry=full;
+ const filtered=G(),full=G();n.g.disconnect();n.hp.disconnect();chain(n.g,n.hp,filtered,n.sh);chain(n.g,full,n.sh);n.hpWet=filtered;n.hpDry=full;
  const preInsert=G(),postInsert=G();
  n.sh.disconnect();n.air.disconnect();
  chain(n.sh,preInsert,n.low,n.air,postInsert,n.hf);
