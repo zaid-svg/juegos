@@ -6,3 +6,4 @@ node_modules/
 .dev.vars.*
 __pycache__/
 infra/assets/orbita.html
+infra/assets/orbita-despieces.html

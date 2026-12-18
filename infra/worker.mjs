@@ -1,6 +1,10 @@
 const origin = "https://zathura.space";
 const base = "/juegos/privado";
-const files = new Map([[base + "/", "/index.html"], [base + "/orbita", "/orbita.html"]]);
+const files = new Map([
+  [base + "/", "/index.html"],
+  [base + "/orbita", "/orbita.html"],
+  [base + "/orbita-despieces", "/orbita-despieces.html"]
+]);
 const algorithm = { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" };
 let jwks;
 

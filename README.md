@@ -12,3 +12,5 @@ La sección pública de Juegos muestra el aviso de mantenimiento. El espacio int
 4. Guardar una revisión de Git y adjuntar el ZIP entregable en una Release privada.
 
 Para sumar otro juego, crear su carpeta de proyecto y una entrada autorizada en el Worker privado. Cualquier alta de colaboradores se controla en GitHub y Cloudflare Access. El audio se procesa en el navegador.
+
+La revisión Despieces V5.8.2 se sirve en `/juegos/privado/orbita-despieces`. Sus cuatro puntos de restauración y el HTML se guardan en la Release privada `orbita-v5.8.2-despieces`. Para reconstruir el despliegue, copiar el HTML de esa Release a `infra/assets/orbita-despieces.html`.
