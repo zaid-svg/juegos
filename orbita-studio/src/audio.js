@@ -98,10 +98,8 @@ export class Engine{
   if(this.returnReady)return this.returnReady;
   this.returnReady=(async()=>{
    try{
-    const [processor,compressorDelay]=await Promise.all([
-     createReturnProcessor(this.ctx),measureCompressorLatency(this.ctx.sampleRate)
-    ]);
-    this.compressorDelay=compressorDelay;
+    this.compressorDelay=await measureCompressorLatency(this.ctx.sampleRate);
+    const processor=await createReturnProcessor(this.ctx,this.parallelSettings());
     this.returnProcessor=processor;
     this.rackReturn.connect(processor,0,0);
     this.pre.connect(processor,0,1);
@@ -133,18 +131,22 @@ export class Engine{
    else this.enableReturnProcessor();
   }
  }
- updateParallel(){
-  if(!this.returnProcessor)return;
+ parallelSettings(){
   const route=this.route();
   const latency=route.ok&&this.racksOn?
    legacyReturnLatency(route.path,id=>this.activeInsert(id),this.state,this.compressorDelay):null;
   const delays=alignReturn(latency,0);
+  return {wet:0,dry:0,...delays,amount:delays?this.parallel:0,available:!!delays};
+ }
+ updateParallel(){
+  if(!this.returnProcessor)return;
+  const settings=this.parallelSettings();
   // The dry leg remains connected at gain zero inside the kernel, so changing
   // blend or toggling inserts never leaves a stale tap attached to the output.
   try{this.pre.disconnect(this.returnProcessor,0,1)}catch{}
-  if(this.parallel&&delays)this.pre.connect(this.returnProcessor,0,1);
-  this.returnProcessor.port.postMessage({wet:0,dry:0,...delays,amount:delays?this.parallel:0});
-  this.parallelUnavailable=!!this.parallel&&!delays;
+  if(settings.amount)this.pre.connect(this.returnProcessor,0,1);
+  this.returnProcessor.port.postMessage(settings);
+  this.parallelUnavailable=!!this.parallel&&!settings.available;
  }
  setProfile(mode){
   if(!['eco','live','mastering'].includes(mode))return;

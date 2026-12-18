@@ -9,7 +9,7 @@ export function dspBytes(){
  return dspBytesPromise;
 }
 
-export async function createReturnProcessor(context){
+export async function createReturnProcessor(context,initial){
  if(!context.audioWorklet)throw new Error('El navegador no ofrece AudioWorklet para esta página');
  const bytes=await dspBytes();
  const embedded=globalThis.ORBITA_WORKLET;
@@ -18,7 +18,7 @@ export async function createReturnProcessor(context){
  await context.audioWorklet.addModule(url);
  return new AudioWorkletNode(context,'orbita-px3000-return',{
   numberOfInputs:2,numberOfOutputs:1,outputChannelCount:[2],channelCount:2,
-  channelCountMode:'explicit',processorOptions:{bytes}
+  channelCountMode:'explicit',processorOptions:{bytes,initial,offline:typeof context.startRendering==='function'}
  });
 }
 
