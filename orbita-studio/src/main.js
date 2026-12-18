@@ -129,7 +129,7 @@ function initLeds(id,o){const spec=LED_SPECS[id],lampSpec=o.userData.hardware?.l
  const lens=rackRail?Math.min(1,Math.max(0,(contrast-19)/24)):1;
  const k=1-.78*a*lens;for(let c=0;c<3;c++)off.data[i+c]*=k}return{x,y,original,off,module,lastPower:null}});
  ledFaces.push({id,c,g,tex,banks,lamps,sx,sy});}
-function updateLeds(){const now=performance.now(),route=engine.route();for(const f of ledFaces){const on=!!engine.node&&route.ok&&engine.isPowered('interface')&&engine.isPowered(f.id)&&(f.id==='interface'||route.path.includes(f.id));let changed=false;const {g,sx,sy}=f;const powered=!!engine.isPowered(f.id);for(const lamp of f.lamps){
+function updateLeds(){const now=performance.now(),route=engine.route();for(const f of ledFaces){const on=!!engine.node&&route.ok&&engine.isPowered('interface')&&engine.isPowered(f.id)&&(f.id==='interface'||route.units.includes(f.id));let changed=false;const {g,sx,sy}=f;const powered=!!engine.isPowered(f.id);for(const lamp of f.lamps){
   const lit=powered&&(!lamp.module||engine.modulePower[f.id+':'+lamp.module]);
   if(lamp.lastPower===lit)continue;
   lamp.lastPower=lit;
@@ -187,6 +187,11 @@ function setup({scene}){
     if(unit){part.userData.unit=unit.id;pickables.push(part)}
     handled.add(part);
    }
+   continue;
+  }
+  if(n==='A row'||n==='B row'){
+   o.visible=false;
+   for(const part of meshParts(o)){part.visible=false;part.castShadow=false;handled.add(part)}
    continue;
   }
   if(j){jacks[j[1]][+j[2]-1]=center(o);for(const part of meshParts(o)){part.userData.jack=[j[1],+j[2]];pickables.push(part);handled.add(part)}continue}
@@ -552,7 +557,7 @@ function drawCables(){
  for(const mesh of patchBatches){S.remove(mesh);mesh.geometry.dispose()}
  patchBatches=[];
  for(const c of cables.splice(0)){S.remove(c.mesh,...c.plugs);c.mesh.geometry.dispose()}if(!jacks.A[0]||!jacks.B[0])return;let i=0;
- for(const [out,inn] of engine.cables){const a=jacks.B[out-1],b=jacks.A[inn-1];if(!a||!b)continue;const mat=cableMats[Math.floor(i/2)%palette.length],p=a.clone().addScaledVector(PANEL,.0365),q=b.clone().addScaledVector(PANEL,.0365);
+ for(const [out,inn] of engine.cables){const a=jacks.A[out-1],b=jacks.B[inn-1];if(!a||!b)continue;const mat=cableMats[Math.floor(i/2)%palette.length],p=a.clone().addScaledVector(PANEL,.0365),q=b.clone().addScaledVector(PANEL,.0365);
   const sag=.035+.012*Math.min(4,Math.abs(out-inn)/4),depth=.012+(i%4)*.007,pa=p.clone().addScaledVector(PANEL,.018),pb=q.clone().addScaledVector(PANEL,.018);
   const ma=pa.clone().lerp(pb,.26).addScaledVector(PANEL,depth);ma.y-=sag;
   const mb=pa.clone().lerp(pb,.74).addScaledVector(PANEL,depth);mb.y-=sag;
@@ -566,7 +571,7 @@ function patchUpdate(){engine.patch();drawCables();renderPatch();parallelStatus(
 function patchPort(out,input){engine.connect(out,input);patchUpdate()}
 function connect(a,b){engine.connectPair(a,b);patchUpdate()}
 function disconnect(a){engine.cables.delete(pair(a,0));engine.cables.delete(pair(a,1));patchUpdate()}
-function selectJack(row,p){if(!pending||pending.row===row){pending={row,p};status(portLabel(p)+' · '+(row==='A'?'entrada':'salida')+' seleccionada');renderPatch();return}const out=row==='B'?p:pending.p,inn=row==='A'?p:pending.p;pending=null;patchPort(out,inn)}
+function selectJack(row,p){if(!pending||pending.row===row){pending={row,p};status(portLabel(p)+' · '+(row==='A'?'salida':'entrada')+' seleccionada');renderPatch();return}const out=row==='A'?p:pending.p,inn=row==='B'?p:pending.p;pending=null;patchPort(out,inn)}
 function createPatchLabels(){if(!jacks.A[0]||!jacks.B[0])return;
  for(const row of ['A','B']){const {c,g,tex}=textureCanvas(3072,84);
   // Screen-printed ink directly over the brushed panel, not a floating black label.
@@ -574,10 +579,19 @@ function createPatchLabels(){if(!jacks.A[0]||!jacks.B[0])return;
   for(let i=0;i<12;i++)g.fillText(SHORT[i],(i+.5)*c.width/12,35);
   g.font='600 29px system-ui';for(let i=0;i<24;i++)g.fillText((i+1)+(i%2?' R':' L'),(i+.5)*c.width/24,72);tex.needsUpdate=true;tuneTexture(tex);
   const a=jacks[row][0],b=jacks[row][23],p=a.clone().lerp(b,.5);p.addScaledVector(new T.Vector3(0,Math.cos(.78),-Math.sin(.78)),row==='A'?.0145:-.0145);if(patchMesh)p.addScaledVector(PANEL,center(patchMesh).sub(p).dot(PANEL)+.0036);else p.addScaledVector(PANEL,.002);
-  const mesh=new T.Mesh(new T.PlaneGeometry(b.x-a.x+.021,.0115),new T.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}));mesh.position.copy(p);mesh.rotation.x=-.78;S.add(mesh)
+  const mesh=new T.Mesh(new T.PlaneGeometry(b.x-a.x+.021,.0115),new T.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}));mesh.position.copy(p);mesh.rotation.x=-.78;S.add(mesh);
+  const label=textureCanvas(384,100);
+  label.g.font='700 69px system-ui';label.g.fillStyle='#14171a';
+  label.g.textAlign='center';label.g.textBaseline='middle';
+  label.g.fillText(row==='A'?'Output':'Input',192,50);label.tex.needsUpdate=true;
+  const tag=new T.Mesh(new T.PlaneGeometry(.036,.0094),new T.MeshBasicMaterial({map:label.tex,transparent:true,depthWrite:false}));
+  tag.position.copy(b).add(new T.Vector3(.027,0,0)).addScaledVector(PANEL,.005);
+  tag.rotation.x=-.78;S.add(tag);
  }
 }
-function renderPatch(){const root=$('patchgrid');if(!$('patchdialog').open)return;root.replaceChildren();for(const row of ['A','B']){const header=document.createElement('h3');header.textContent=row==='A'?'Input · Entradas':'Output · Salidas';root.append(header);const rowEl=document.createElement('div');rowEl.className='ports';for(let i=1;i<=24;i++){const b=document.createElement('button');b.innerHTML='<span>'+portLabel(i)+'</span><i></i><small>'+i+'</small>';b.classList.toggle('linked',row==='A'?[...engine.cables.values()].includes(i):engine.cables.has(i));b.classList.toggle('selected',pending?.row===row&&pending.p===i);b.onclick=()=>selectJack(row,i);rowEl.append(b)}root.append(rowEl)}const r=engine.route();$('routeinfo').textContent=r.ok?'Ruta: Apollo → '+[...r.path,'Apollo'].join(' → '):r.reason;const list=$('wirelist');list.replaceChildren();for(const [a,b] of engine.cables){const btn=document.createElement('button');btn.textContent=portLabel(a)+' → '+portLabel(b)+' ×';btn.onclick=()=>{engine.cables.delete(a);patchUpdate()};list.append(btn)}}
+function renderPatch(){const root=$('patchgrid');if(!$('patchdialog').open)return;root.replaceChildren();syncPatchMode();for(const row of ['A','B']){const header=document.createElement('h3');header.textContent=row==='A'?'A · Salidas':'B · Entradas';root.append(header);const rowEl=document.createElement('div');rowEl.className='ports';for(let i=1;i<=24;i++){const b=document.createElement('button');b.innerHTML='<span>'+portLabel(i)+'</span><i></i><small>'+i+'</small>';b.classList.toggle('linked',row==='A'?engine.cables.has(i):[...engine.cables.values()].includes(i));b.classList.toggle('selected',pending?.row===row&&pending.p===i);b.title=portLabel(i)+' · '+modeNames[engine.modes[Math.floor((i-1)/2)]];b.onclick=()=>selectJack(row,i);rowEl.append(b)}root.append(rowEl)}const r=engine.route();$('routeinfo').textContent=r.ok?'Ruta: Apollo → '+[...r.path,'Apollo'].join(' → '):r.reason;const sends=r.units.filter(unit=>!r.path.includes(unit)).map(unit=>UNITS.find(item=>item.id===unit)?.model||unit);
+ if(r.ok&&sends.length)$('routeinfo').textContent+=' · Envío paralelo: '+sends.join(', ');
+ const list=$('wirelist');list.replaceChildren();for(const [a,b] of engine.cables){const btn=document.createElement('button');btn.textContent=portLabel(a)+' → '+portLabel(b)+' ×';btn.onclick=()=>{engine.cables.delete(a);patchUpdate()};list.append(btn)}}
 function openPatch(){view('P');$('patchdialog').showModal();renderPatch();parallelStatus()}
 function parallelStatus(){
  $('parallelvalue').textContent=Math.round(engine.parallel*100)+'%';
@@ -592,7 +606,28 @@ $('patchparallel').oninput=async event=>{
 };
 $('patchnormal').onclick=()=>{engine.cables.clear();engine.modes.fill('thru');engine.modes[0]='normal';pending=null;patchUpdate()};
 $('patchchain').onclick=()=>{engine.cables.clear();engine.modes.fill('thru');for(let i=1;i<=DEFAULT_PAIRS;i++)engine.connectPair(i,i===DEFAULT_PAIRS?1:i+1);pending=null;patchUpdate()};
-$('patchmode').onchange=e=>{engine.modes.fill(e.target.value);patchUpdate()};$('patchclose').onclick=()=>$('patchdialog').close();
+const modeNames={normal:'Normal',half:'Half-Normal',thru:'Thru'};
+const modeHelp={
+ normal:'El enlace A → B de la columna se corta al conectar un cable en cualquiera de sus dos jacks frontales.',
+ half:'La salida A permite un envío paralelo. Conectar un cable a la entrada B reemplaza el enlace interno.',
+ thru:'Cada jack espera su conexión frontal. No hay puente automático entre A y B.',
+ mixed:'Hay distintos modos activos. Seleccioná un par para ver o cambiar su modo.'
+};
+for(const [i,name] of SHORT.entries())$('patchpair').add(new Option(name,String(i)));
+function syncPatchMode(){
+ const pair=$('patchpair').value;
+ const mode=pair==='all'?(engine.modes.every(m=>m===engine.modes[0])?engine.modes[0]:'mixed'):engine.modes[Number(pair)];
+ $('patchmode').value=mode;
+ $('patchmode-info').textContent=modeHelp[mode];
+}
+$('patchpair').onchange=syncPatchMode;
+$('patchmode').onchange=e=>{
+ const pair=$('patchpair').value;
+ if(!Object.hasOwn(modeNames,e.target.value))return;
+ if(pair==='all')engine.modes.fill(e.target.value);
+ else engine.modes[Number(pair)]=e.target.value;
+ patchUpdate();
+};$('patchclose').onclick=()=>$('patchdialog').close();
 const ray=new T.Raycaster(),mouse=new T.Vector2(),lookVector=new T.Vector3(),angles=new T.Spherical();
 ray.layers.enable(1);
 let down=null,drag=null,look=null,queued=null;

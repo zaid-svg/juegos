@@ -127,7 +127,16 @@ export class Engine{
  }
  this.patch();UNITS.forEach(u=>this.apply(u.id));this.setProfile(this.profile)}
  activeInsert(id){return this.power[id]&&!(id==='fusion'&&this.state.fusion.bypass)&&!(id==='opto'&&!this.state.opto.power)&&!(id==='pultec'&&(!this.state.pultec.power||!this.state.pultec.in))}
- patch(){if(!this.ctx)return;this.pre.disconnect();if(this.stereoTapNodes?.interface)this.pre.connect(this.stereoTapNodes.interface);Object.entries(this.fx).forEach(([id,f])=>{f.o.disconnect();if(this.tap[id])f.o.connect(this.tap[id]);if(this.stereoTapNodes?.[id])f.o.connect(this.stereoTapNodes[id])});const r=this.route();if(!r.ok||!this.racksOn){this.updateParallel();return}let n=this.pre;for(const id of r.path){const f=this.fx[id];if(f&&this.activeInsert(id)){n.connect(f.i);n=f.o}}n.connect(this.rackReturn);this.updateParallel()}
+ patch(){if(!this.ctx)return;this.pre.disconnect();if(this.stereoTapNodes?.interface)this.pre.connect(this.stereoTapNodes.interface);Object.entries(this.fx).forEach(([id,f])=>{f.o.disconnect();if(this.tap[id])f.o.connect(this.tap[id]);if(this.stereoTapNodes?.[id])f.o.connect(this.stereoTapNodes[id])});const r=this.route();if(!r.ok||!this.racksOn){this.updateParallel();return}const connect=(from,node)=>{
+  for(const [source,target] of r.links){
+   if(source!==from)continue;
+   if(target===0){node.connect(this.rackReturn);continue}
+   const id=PORT_UNITS[target],fx=this.fx[id];
+   if(fx&&this.activeInsert(id)){
+    node.connect(fx.i);connect(target,fx.o);
+   }else connect(target,node);
+  }
+ };connect(0,this.pre);this.updateParallel()}
  async enableReturnProcessor(){
   if(this.returnProcessor)return true;
   if(this.returnReady)return this.returnReady;

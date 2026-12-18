@@ -123,3 +123,27 @@ test('Focal cone animation tracks the signal in physical monitor mode',()=>{
  assert.equal(e.coneDrive(1,0),0);
  assert.ok(e.coneDrive(1,1)>0);
 });
+
+test('PX3000 modes respond differently to upper and lower front connections',()=>{
+ const e=new Engine();
+ e.cables.clear();
+ e.modes.fill('thru');
+ const normalReturn=[[0,0]];
+ assert.equal(e.route().ok,false);
+ e.modes[0]='normal';
+ assert.deepEqual(e.route().links,normalReturn);
+ e.connectPair(1,2);
+ assert.equal(e.route().ok,false);
+ assert.deepEqual(e.route().links,[[0,1]]);
+ e.modes[0]='half';
+ assert.equal(e.route().ok,true);
+ assert.deepEqual(e.route().links,[[0,1],[0,0]]);
+ assert.deepEqual(e.route().units,['fusion']);
+ assert.deepEqual(e.route().path,[]);
+ e.connectPair(2,1);
+ assert.equal(e.route().ok,true);
+ assert.deepEqual(e.route().links,[[0,1],[1,0]]);
+ assert.deepEqual(e.route().path,['fusion']);
+ e.modes[0]='thru';
+ assert.deepEqual(e.route().path,['fusion']);
+});

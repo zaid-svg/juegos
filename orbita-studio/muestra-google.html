@@ -74,7 +74,7 @@ button.primary{border-color:#d6afea;background:var(--accent);color:#201529;font-
  <button id="sofaview">Ver sillón</button><button id="sofa">Sentarme en el sillón</button><button id="reset">Restablecer parámetros</button><button id="start">Ver juego →</button></div></details></section>
  <section class="dock-group"><button id="export" class="dock-button"><span class="dock-icon" aria-hidden="true">↓</span> Exportar</button></section>
 </nav>
-<dialog id="patchdialog"><h2>Patchbay · 24 × 2</h2><div class="row"><button id="patchnormal">Ruta directa</button><button id="patchchain">Cadena estéreo completa</button><label>Normalizado<select id="patchmode"><option value="thru">Thru</option><option value="normal">Normal</option><option value="half" disabled>Half-normal (pendiente)</option></select></label><button id="patchclose">Cerrar</button></div><p id="routeinfo"></p><label>Mezcla paralela seca <input id="patchparallel" type="range" min="0" max="100" value="0"> <output id="parallelvalue">0%</output></label><p id="parallelstatus" role="status"></p><div id="patchgrid"></div><h3>Cables conectados (clic para retirar)</h3><div id="wirelist"></div><small>Conectá salida L a entrada L y salida R a entrada R. La ruta estéreo debe coincidir.</small></dialog>
+<dialog id="patchdialog"><h2>Patchbay · 24 × 2</h2><div class="row"><button id="patchnormal">Ruta directa</button><button id="patchchain">Cadena estéreo completa</button><label>Par estéreo <select id="patchpair"><option value="all">Todos</option></select></label><label>Modo <select id="patchmode"><option value="mixed" disabled>Mixto</option><option value="normal">Normal</option><option value="half">Half-Normal</option><option value="thru">Thru / Abierto</option></select></label><button id="patchclose">Cerrar</button></div><p id="patchmode-info"></p><p id="routeinfo"></p><label>Mezcla paralela seca <input id="patchparallel" type="range" min="0" max="100" value="0"> <output id="parallelvalue">0%</output></label><p id="parallelstatus" role="status"></p><div id="patchgrid"></div><h3>Cables conectados (clic para retirar)</h3><div id="wirelist"></div><small>Conectá salida L a entrada L y salida R a entrada R. La ruta estéreo debe coincidir.</small></dialog>
 <dialog id="exportdialog"><h2>Exportar master WAV</h2><div class="row"><label>Profundidad <select id="bits"><option value="16">16 bit PCM</option><option value="24" selected>24 bit PCM</option><option value="32">32 bit float</option><option value="64">64 bit float</option></select></label><label>Sample rate <select id="sr"><option>44100</option><option selected>48000</option><option>88200</option><option>96000</option><option>176400</option><option>192000</option></select> Hz</label></div><p>Render de la cadena activa, sin audio espacial ni volumen de monitor.</p><p id="exportstatus" role="status"></p><div class="row"><button id="renderwav">Exportar WAV</button><button id="exportclose">Volver</button></div></dialog>
 <dialog id="rooms"><h2>Salas de estudio</h2><div class="roomrow">Studio 01 · Analog mastering <small>· Sala actual</small></div><div class="roomrow">Studio 02 · Otra sala <small>· Pendiente de incorporar juego y hardware</small></div><button id="roomclose">Volver</button></dialog>
 <section id="dspdialog" class="monitor-panel" popover aria-labelledby="monitor-title">
@@ -3961,7 +3961,7 @@ bank('ssl500',[['Procesador 500',7],['Maag EQ4',7],['Elysia',7],['SSL 611EQ',10]
 
 const BANKS=UNITS.filter(unit=>unit.modules);
 
-// Virtual PX3000: A (upper) = inputs, B (lower) = outputs.
+// Virtual PX3000: A (upper) = outputs, B (lower) = inputs.
 const PORT_UNITS=['interface','fusion','pultec','fet','opto','zener','api','ssl500','aux','trim','limiter','reference'];
 const DEFAULT_PAIRS=8;
 const SHORT=['Apollo','Fusion','Pultec','1176','CL 1B','TG12413','500 A','500 B','Aux','Trim','Limiter','Ref'];
@@ -3969,22 +3969,38 @@ const portLabel=p=>SHORT[Math.floor((p-1)/2)]+' '+(p%2?'L':'R');
 const validPort=p=>Number.isInteger(p)&&p>=1&&p<=24;
 const pair=(u,ch)=>2*(u-1)+1+ch;
 function routePorts(cables,modes){
+ const patchedInputs=new Set(cables.values());
  const channels=[0,1].map(ch=>{
-  let out=pair(1,ch),path=[],seen=new Set(),wire=[];
-  for(let i=0;i<25;i++){
-   let input=cables.get(out);
-   // Normalled stereo insert is a direct return at the interface; other rows default to internal normalled return.
-   if(input===undefined && modes[Math.floor((out-1)/2)]!=='thru' && ![...cables.values()].includes(out)) input=out;
-   if(!validPort(input))return{ok:false,path,wire,reason:'Entrada sin conectar'};
-   wire.push([out,input]); if((input-1)%2!==ch)return{ok:false,path,wire,reason:'Canales L/R cruzados'};
-   const unit=Math.floor((input-1)/2);
-   if(unit===0)return{ok:true,path,wire};
-   if(seen.has(unit))return{ok:false,path,wire,reason:'Bucle detectado'};
-   seen.add(unit);path.push(PORT_UNITS[unit]);out=pair(unit+1,ch);
-  }return{ok:false,path,wire,reason:'Bucle detectado'};
+  const wire=[],units=new Set();
+  let returning=null,reason='';
+  function trace(out,path,ancestors){
+   const cable=cables.get(out);
+   const mode=modes[Math.floor((out-1)/2)];
+   const inputs=cable===undefined?[]:[cable];
+   if(!patchedInputs.has(out)&&(mode==='half'||mode==='normal'&&cable===undefined)){
+    inputs.push(out);
+   }
+   for(const input of inputs){
+    if(!validPort(input)||(input-1)%2!==ch){reason='Canales L/R cruzados';return}
+    wire.push([out,input]);
+    const unit=Math.floor((input-1)/2);
+    if(unit===0){returning=path;continue}
+    if(ancestors.has(unit)){reason='Bucle detectado';return}
+    units.add(PORT_UNITS[unit]);
+    trace(pair(unit+1,ch),[...path,PORT_UNITS[unit]],new Set([...ancestors,unit]));
+    if(reason)return;
+   }
+  }
+  trace(pair(1,ch),[],new Set());
+  return {ok:!reason&&returning!==null,path:returning||[],wire,units:[...units],
+   reason:reason||(!returning?'Retorno Apollo sin conectar':'')};
  });
- const ok=channels.every(c=>c.ok)&&JSON.stringify(channels[0].path)===JSON.stringify(channels[1].path);
- return{ok,path:channels[0].path,channels,reason:ok?'':channels.find(c=>!c.ok)?.reason||'Rutas L/R distintas: conectá ambos canales'};
+ const links=channels[0].wire.map(([out,input])=>[Math.floor((out-1)/2),Math.floor((input-1)/2)]);
+ const rightLinks=channels[1].wire.map(([out,input])=>[Math.floor((out-1)/2),Math.floor((input-1)/2)]);
+ const same=JSON.stringify(links)===JSON.stringify(rightLinks);
+ const ok=channels.every(c=>c.ok)&&same;
+ return {ok,path:channels[0].path,units:channels[0].units,links,channels,
+  reason:ok?'':channels.find(c=>!c.ok)?.reason||'Rutas L/R distintas: conectá ambos canales'};
 }
 
 // PCM integer 16/24-bit, IEEE float 32/64-bit. No lossy encoding.
@@ -4249,7 +4265,16 @@ class Engine{
  }
  this.patch();UNITS.forEach(u=>this.apply(u.id));this.setProfile(this.profile)}
  activeInsert(id){return this.power[id]&&!(id==='fusion'&&this.state.fusion.bypass)&&!(id==='opto'&&!this.state.opto.power)&&!(id==='pultec'&&(!this.state.pultec.power||!this.state.pultec.in))}
- patch(){if(!this.ctx)return;this.pre.disconnect();if(this.stereoTapNodes?.interface)this.pre.connect(this.stereoTapNodes.interface);Object.entries(this.fx).forEach(([id,f])=>{f.o.disconnect();if(this.tap[id])f.o.connect(this.tap[id]);if(this.stereoTapNodes?.[id])f.o.connect(this.stereoTapNodes[id])});const r=this.route();if(!r.ok||!this.racksOn){this.updateParallel();return}let n=this.pre;for(const id of r.path){const f=this.fx[id];if(f&&this.activeInsert(id)){n.connect(f.i);n=f.o}}n.connect(this.rackReturn);this.updateParallel()}
+ patch(){if(!this.ctx)return;this.pre.disconnect();if(this.stereoTapNodes?.interface)this.pre.connect(this.stereoTapNodes.interface);Object.entries(this.fx).forEach(([id,f])=>{f.o.disconnect();if(this.tap[id])f.o.connect(this.tap[id]);if(this.stereoTapNodes?.[id])f.o.connect(this.stereoTapNodes[id])});const r=this.route();if(!r.ok||!this.racksOn){this.updateParallel();return}const connect=(from,node)=>{
+  for(const [source,target] of r.links){
+   if(source!==from)continue;
+   if(target===0){node.connect(this.rackReturn);continue}
+   const id=PORT_UNITS[target],fx=this.fx[id];
+   if(fx&&this.activeInsert(id)){
+    node.connect(fx.i);connect(target,fx.o);
+   }else connect(target,node);
+  }
+ };connect(0,this.pre);this.updateParallel()}
  async enableReturnProcessor(){
   if(this.returnProcessor)return true;
   if(this.returnReady)return this.returnReady;
@@ -4718,7 +4743,7 @@ function initLeds(id,o){const spec=LED_SPECS[id],lampSpec=o.userData.hardware?.l
  const lens=rackRail?Math.min(1,Math.max(0,(contrast-19)/24)):1;
  const k=1-.78*a*lens;for(let c=0;c<3;c++)off.data[i+c]*=k}return{x,y,original,off,module,lastPower:null}});
  ledFaces.push({id,c,g,tex,banks,lamps,sx,sy});}
-function updateLeds(){const now=performance.now(),route=engine.route();for(const f of ledFaces){const on=!!engine.node&&route.ok&&engine.isPowered('interface')&&engine.isPowered(f.id)&&(f.id==='interface'||route.path.includes(f.id));let changed=false;const {g,sx,sy}=f;const powered=!!engine.isPowered(f.id);for(const lamp of f.lamps){
+function updateLeds(){const now=performance.now(),route=engine.route();for(const f of ledFaces){const on=!!engine.node&&route.ok&&engine.isPowered('interface')&&engine.isPowered(f.id)&&(f.id==='interface'||route.units.includes(f.id));let changed=false;const {g,sx,sy}=f;const powered=!!engine.isPowered(f.id);for(const lamp of f.lamps){
   const lit=powered&&(!lamp.module||engine.modulePower[f.id+':'+lamp.module]);
   if(lamp.lastPower===lit)continue;
   lamp.lastPower=lit;
@@ -4776,6 +4801,11 @@ function setup({scene}){
     if(unit){part.userData.unit=unit.id;pickables.push(part)}
     handled.add(part);
    }
+   continue;
+  }
+  if(n==='A row'||n==='B row'){
+   o.visible=false;
+   for(const part of meshParts(o)){part.visible=false;part.castShadow=false;handled.add(part)}
    continue;
   }
   if(j){jacks[j[1]][+j[2]-1]=center(o);for(const part of meshParts(o)){part.userData.jack=[j[1],+j[2]];pickables.push(part);handled.add(part)}continue}
@@ -5141,7 +5171,7 @@ function drawCables(){
  for(const mesh of patchBatches){S.remove(mesh);mesh.geometry.dispose()}
  patchBatches=[];
  for(const c of cables.splice(0)){S.remove(c.mesh,...c.plugs);c.mesh.geometry.dispose()}if(!jacks.A[0]||!jacks.B[0])return;let i=0;
- for(const [out,inn] of engine.cables){const a=jacks.B[out-1],b=jacks.A[inn-1];if(!a||!b)continue;const mat=cableMats[Math.floor(i/2)%palette.length],p=a.clone().addScaledVector(PANEL,.0365),q=b.clone().addScaledVector(PANEL,.0365);
+ for(const [out,inn] of engine.cables){const a=jacks.A[out-1],b=jacks.B[inn-1];if(!a||!b)continue;const mat=cableMats[Math.floor(i/2)%palette.length],p=a.clone().addScaledVector(PANEL,.0365),q=b.clone().addScaledVector(PANEL,.0365);
   const sag=.035+.012*Math.min(4,Math.abs(out-inn)/4),depth=.012+(i%4)*.007,pa=p.clone().addScaledVector(PANEL,.018),pb=q.clone().addScaledVector(PANEL,.018);
   const ma=pa.clone().lerp(pb,.26).addScaledVector(PANEL,depth);ma.y-=sag;
   const mb=pa.clone().lerp(pb,.74).addScaledVector(PANEL,depth);mb.y-=sag;
@@ -5155,7 +5185,7 @@ function patchUpdate(){engine.patch();drawCables();renderPatch();parallelStatus(
 function patchPort(out,input){engine.connect(out,input);patchUpdate()}
 function connect(a,b){engine.connectPair(a,b);patchUpdate()}
 function disconnect(a){engine.cables.delete(pair(a,0));engine.cables.delete(pair(a,1));patchUpdate()}
-function selectJack(row,p){if(!pending||pending.row===row){pending={row,p};status(portLabel(p)+' · '+(row==='A'?'entrada':'salida')+' seleccionada');renderPatch();return}const out=row==='B'?p:pending.p,inn=row==='A'?p:pending.p;pending=null;patchPort(out,inn)}
+function selectJack(row,p){if(!pending||pending.row===row){pending={row,p};status(portLabel(p)+' · '+(row==='A'?'salida':'entrada')+' seleccionada');renderPatch();return}const out=row==='A'?p:pending.p,inn=row==='B'?p:pending.p;pending=null;patchPort(out,inn)}
 function createPatchLabels(){if(!jacks.A[0]||!jacks.B[0])return;
  for(const row of ['A','B']){const {c,g,tex}=textureCanvas(3072,84);
   // Screen-printed ink directly over the brushed panel, not a floating black label.
@@ -5163,10 +5193,19 @@ function createPatchLabels(){if(!jacks.A[0]||!jacks.B[0])return;
   for(let i=0;i<12;i++)g.fillText(SHORT[i],(i+.5)*c.width/12,35);
   g.font='600 29px system-ui';for(let i=0;i<24;i++)g.fillText((i+1)+(i%2?' R':' L'),(i+.5)*c.width/24,72);tex.needsUpdate=true;tuneTexture(tex);
   const a=jacks[row][0],b=jacks[row][23],p=a.clone().lerp(b,.5);p.addScaledVector(new T.Vector3(0,Math.cos(.78),-Math.sin(.78)),row==='A'?.0145:-.0145);if(patchMesh)p.addScaledVector(PANEL,center(patchMesh).sub(p).dot(PANEL)+.0036);else p.addScaledVector(PANEL,.002);
-  const mesh=new T.Mesh(new T.PlaneGeometry(b.x-a.x+.021,.0115),new T.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}));mesh.position.copy(p);mesh.rotation.x=-.78;S.add(mesh)
+  const mesh=new T.Mesh(new T.PlaneGeometry(b.x-a.x+.021,.0115),new T.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false}));mesh.position.copy(p);mesh.rotation.x=-.78;S.add(mesh);
+  const label=textureCanvas(384,100);
+  label.g.font='700 69px system-ui';label.g.fillStyle='#14171a';
+  label.g.textAlign='center';label.g.textBaseline='middle';
+  label.g.fillText(row==='A'?'Output':'Input',192,50);label.tex.needsUpdate=true;
+  const tag=new T.Mesh(new T.PlaneGeometry(.036,.0094),new T.MeshBasicMaterial({map:label.tex,transparent:true,depthWrite:false}));
+  tag.position.copy(b).add(new T.Vector3(.027,0,0)).addScaledVector(PANEL,.005);
+  tag.rotation.x=-.78;S.add(tag);
  }
 }
-function renderPatch(){const root=$('patchgrid');if(!$('patchdialog').open)return;root.replaceChildren();for(const row of ['A','B']){const header=document.createElement('h3');header.textContent=row==='A'?'Input · Entradas':'Output · Salidas';root.append(header);const rowEl=document.createElement('div');rowEl.className='ports';for(let i=1;i<=24;i++){const b=document.createElement('button');b.innerHTML='<span>'+portLabel(i)+'</span><i></i><small>'+i+'</small>';b.classList.toggle('linked',row==='A'?[...engine.cables.values()].includes(i):engine.cables.has(i));b.classList.toggle('selected',pending?.row===row&&pending.p===i);b.onclick=()=>selectJack(row,i);rowEl.append(b)}root.append(rowEl)}const r=engine.route();$('routeinfo').textContent=r.ok?'Ruta: Apollo → '+[...r.path,'Apollo'].join(' → '):r.reason;const list=$('wirelist');list.replaceChildren();for(const [a,b] of engine.cables){const btn=document.createElement('button');btn.textContent=portLabel(a)+' → '+portLabel(b)+' ×';btn.onclick=()=>{engine.cables.delete(a);patchUpdate()};list.append(btn)}}
+function renderPatch(){const root=$('patchgrid');if(!$('patchdialog').open)return;root.replaceChildren();syncPatchMode();for(const row of ['A','B']){const header=document.createElement('h3');header.textContent=row==='A'?'A · Salidas':'B · Entradas';root.append(header);const rowEl=document.createElement('div');rowEl.className='ports';for(let i=1;i<=24;i++){const b=document.createElement('button');b.innerHTML='<span>'+portLabel(i)+'</span><i></i><small>'+i+'</small>';b.classList.toggle('linked',row==='A'?engine.cables.has(i):[...engine.cables.values()].includes(i));b.classList.toggle('selected',pending?.row===row&&pending.p===i);b.title=portLabel(i)+' · '+modeNames[engine.modes[Math.floor((i-1)/2)]];b.onclick=()=>selectJack(row,i);rowEl.append(b)}root.append(rowEl)}const r=engine.route();$('routeinfo').textContent=r.ok?'Ruta: Apollo → '+[...r.path,'Apollo'].join(' → '):r.reason;const sends=r.units.filter(unit=>!r.path.includes(unit)).map(unit=>UNITS.find(item=>item.id===unit)?.model||unit);
+ if(r.ok&&sends.length)$('routeinfo').textContent+=' · Envío paralelo: '+sends.join(', ');
+ const list=$('wirelist');list.replaceChildren();for(const [a,b] of engine.cables){const btn=document.createElement('button');btn.textContent=portLabel(a)+' → '+portLabel(b)+' ×';btn.onclick=()=>{engine.cables.delete(a);patchUpdate()};list.append(btn)}}
 function openPatch(){view('P');$('patchdialog').showModal();renderPatch();parallelStatus()}
 function parallelStatus(){
  $('parallelvalue').textContent=Math.round(engine.parallel*100)+'%';
@@ -5181,7 +5220,28 @@ $('patchparallel').oninput=async event=>{
 };
 $('patchnormal').onclick=()=>{engine.cables.clear();engine.modes.fill('thru');engine.modes[0]='normal';pending=null;patchUpdate()};
 $('patchchain').onclick=()=>{engine.cables.clear();engine.modes.fill('thru');for(let i=1;i<=DEFAULT_PAIRS;i++)engine.connectPair(i,i===DEFAULT_PAIRS?1:i+1);pending=null;patchUpdate()};
-$('patchmode').onchange=e=>{engine.modes.fill(e.target.value);patchUpdate()};$('patchclose').onclick=()=>$('patchdialog').close();
+const modeNames={normal:'Normal',half:'Half-Normal',thru:'Thru'};
+const modeHelp={
+ normal:'El enlace A → B de la columna se corta al conectar un cable en cualquiera de sus dos jacks frontales.',
+ half:'La salida A permite un envío paralelo. Conectar un cable a la entrada B reemplaza el enlace interno.',
+ thru:'Cada jack espera su conexión frontal. No hay puente automático entre A y B.',
+ mixed:'Hay distintos modos activos. Seleccioná un par para ver o cambiar su modo.'
+};
+for(const [i,name] of SHORT.entries())$('patchpair').add(new Option(name,String(i)));
+function syncPatchMode(){
+ const pair=$('patchpair').value;
+ const mode=pair==='all'?(engine.modes.every(m=>m===engine.modes[0])?engine.modes[0]:'mixed'):engine.modes[Number(pair)];
+ $('patchmode').value=mode;
+ $('patchmode-info').textContent=modeHelp[mode];
+}
+$('patchpair').onchange=syncPatchMode;
+$('patchmode').onchange=e=>{
+ const pair=$('patchpair').value;
+ if(!Object.hasOwn(modeNames,e.target.value))return;
+ if(pair==='all')engine.modes.fill(e.target.value);
+ else engine.modes[Number(pair)]=e.target.value;
+ patchUpdate();
+};$('patchclose').onclick=()=>$('patchdialog').close();
 const ray=new T.Raycaster(),mouse=new T.Vector2(),lookVector=new T.Vector3(),angles=new T.Spherical();
 ray.layers.enable(1);
 let down=null,drag=null,look=null,queued=null;
