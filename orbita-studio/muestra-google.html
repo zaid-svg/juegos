@@ -4452,7 +4452,7 @@ class Engine{
  peak(a){if(!a)return 0;const d=a._sample||(a._sample=new Float32Array(a.fftSize));a.getFloatTimeDomainData(d);let m=0;for(const v of d)m=Math.max(m,Math.abs(v));return m}
  rms(a){if(!a)return 0;const d=a._sample||(a._sample=new Float32Array(a.fftSize));a.getFloatTimeDomainData(d);let energy=0;for(const v of d)energy+=v*v;return Math.sqrt(energy/d.length)}
  coneDrive(ch,band){
-  if(!this.node||!this.isPowered('interface')||!this.speakers[ch]||this.monitoring==='physical'||(band===0&&this.monitoring==='focus'))return 0;
+  if(!this.node||!this.isPowered('interface')||!this.speakers[ch]||(band===0&&this.monitoring==='focus'))return 0;
   const tap=this.coneTaps?.[ch]?.[band];
   if(!tap)return 0;
   const {analysis,wave}=tap;

@@ -108,3 +108,18 @@ test('Pultec frequency detents and 1176 direction match the hardware controls',(
  const fet=UNITS.find(unit=>unit.id==='fet');
  assert.ok(fet.params.find(p=>p.id==='release').reverse);
 });
+
+test('Focal cone animation tracks the signal in physical monitor mode',()=>{
+ const e=new Engine();
+ const tap={analysis:{getFloatTimeDomainData:wave=>wave.fill(.1)},wave:new Float32Array(16)};
+ e.coneTaps=[[tap,tap],[tap,tap]];
+ e.node={};
+ e.setMonitoring('physical');
+ assert.ok(e.coneDrive(0,0)>0);
+ assert.ok(e.coneDrive(1,1)>0);
+ e.setSpeakerPower(0,false);
+ assert.equal(e.coneDrive(0,0),0);
+ e.setMonitoring('focus');
+ assert.equal(e.coneDrive(1,0),0);
+ assert.ok(e.coneDrive(1,1)>0);
+});
